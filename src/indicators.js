@@ -252,6 +252,10 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
   const signal =
     score >= 76 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 24 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
   const confidence = isBull ? score : isBear ? 100 - score : Math.max(40, 100 - Math.abs(score - 50) * 2);
+  const upChance = score === 50 ? (rsiNow >= 50 || last.c >= last.o ? 52 : 48) : score;
+  const downChance = 100 - upChance;
+  const directionBias = upChance >= 50 ? 'UP' : 'DOWN';
+  const directCall = directionBias === 'UP' ? 'BUY / UPAR ↗' : 'SELL / NEECHE ↘';
 
   let sl, tp1, tp2;
   if (isBear) {
@@ -271,6 +275,10 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
     interval,
     price: fmtPrice(price),
     signal,
+    directCall,
+    directionBias,
+    upChance,
+    downChance,
     direction: isBull ? 'LONG' : isBear ? 'SHORT' : 'NEUTRAL',
     confidence,
     rawScore: score,

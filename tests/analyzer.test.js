@@ -25,15 +25,17 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.0');
+  assert.equal(data.version, '1.1.1');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.1`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
   const candles = generatePracticeCandles('BTCUSDT', '15m', 90);
   const analysis = analyzeCandlesConfluence(candles, 'BTCUSDT', '15m');
   assert.ok(['STRONG BUY', 'BUY', 'WAIT (NO TRADE)', 'SELL', 'STRONG SELL'].includes(analysis.signal));
+  assert.ok(/BUY|SELL/.test(analysis.directCall));
+  assert.equal(analysis.upChance + analysis.downChance, 100);
   assert.ok(analysis.tradeSetup.stopLoss > 0 && analysis.tradeSetup.takeProfit1 > 0);
 });
 
@@ -66,6 +68,17 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   assert.equal(typeof binData.chartRsi, 'number');
   assert.equal(typeof binData.flashAnomaly, 'boolean');
   assert.ok(/CALL|PUT|WAIT/.test(binData.signal));
+  assert.ok(/BUY|SELL/.test(binData.directCall));
+  assert.equal(binData.upChance + binData.downChance, 100);
+
+  const mntChat = await fetch(`${baseUrl}/api/mentor/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: 'bhai upar jayega ya neeche buy karu?', context: { vision: binData } }),
+  });
+  const mntChatData = await mntChat.json();
+  assert.equal(mntChat.status, 200);
+  assert.ok(/UPAR|NEECHE/.test(mntChatData.answer));
 
   const mnt = await fetch(`${baseUrl}/api/mentor/ask`, {
     method: 'POST',

@@ -166,6 +166,21 @@ def analyze_screenshot_offline(image_path: str, style: str = "Intraday", languag
         sl_pct = min(0.79, round(entry_pct + 0.10, 2))
         tp_pct = max(0.18, round(entry_pct - 0.12, 2))
 
+    # Compute clear directional probability even in sideways/WAIT zones
+    lean_score = 50 + (10 if cur_c["bull"] else -10) + (bull_recent - bear_recent) * 4
+    if rsi_val > 53:
+        lean_score += 6
+    elif rsi_val < 47:
+        lean_score -= 6
+    if pos_in_range > 0.84:
+        lean_score -= 5
+    elif pos_in_range < 0.16:
+        lean_score += 5
+    up_chance = max(18, min(84, int(round(lean_score))))
+    down_chance = 100 - up_chance
+    dir_bias = "UP" if up_chance >= 50 else "DOWN"
+    direct_call = "BUY / UPAR ↗" if dir_bias == "UP" else "SELL / NEECHE ↘"
+
     is_hi = "hi" in language.lower() or "hind" in language.lower()
     crash_note = (
         " ⚠️ Chart mein ek bahut bada flash crash/spike candle dikha (OTC trap risk high)."
@@ -174,22 +189,27 @@ def analyze_screenshot_offline(image_path: str, style: str = "Intraday", languag
         if flash_anomaly
         else ""
     )
+    bias_txt = "UPAR (BUY / CALL)" if dir_bias == "UP" else "NEECHE (SELL / PUT)"
     explanation = (
-        f"Pixel-to-Candle AI ({len(candles)} candles scanned, Micro-RSI {rsi_val}): "
+        f"Seedha Verdict: {bias_txt} ({up_chance}% Upar vs {down_chance}% Neeche) | {len(candles)} candles scanned, Micro-RSI {rsi_val}. "
         f"Recent 6 candles mein {bull_recent} Green / {bear_recent} Red hain aur price range ke {int(pos_in_range * 100)}% zone par hai.{crash_note} "
         + (
-            "Price abhi upper Resistance ke paas pahuncha hai — bina breakout close ke entry na lein."
+            "Dhyan dein: Price upper Resistance ke paas pahuncha hai — rejection ya clean breakout close dekh kar hi entry lein."
             if pos_in_range > 0.85
-            else "Confirmation candle close + Stop-Loss/small demo bet ke saath hi entry dekhein."
+            else "Next candle confirm hote hi chhote risk (1%-2%) ke saath entry le sakte hain."
         )
         if is_hi
-        else f"Pixel-to-Candle AI ({len(candles)} candles, RSI {rsi_val}): {bull_recent} green vs {bear_recent} red recently.{crash_note}"
+        else f"Verdict: {bias_txt} ({up_chance}% Up / {down_chance}% Down). {len(candles)} candles, RSI {rsi_val}.{crash_note}"
     )
 
     return {
         "ok": True,
         "engine": "pixel-candle-ai",
         "signal": signal,
+        "directCall": direct_call,
+        "directionBias": dir_bias,
+        "upChance": up_chance,
+        "downChance": down_chance,
         "confidence": conf,
         "trend": trend,
         "candlesExtracted": len(candles),
@@ -236,6 +256,10 @@ Inspect visible candlesticks, trendlines, indicators (RSI/EMA/MACD/Volume if sho
 Return STRICT JSON only (no markdown code fences) with this exact schema:
 {{
   "signal": "STRONG BUY | BUY | WAIT (NO TRADE) | SELL | STRONG SELL",
+  "directCall": "BUY / UPAR ↗ | SELL / NEECHE ↘",
+  "directionBias": "UP | DOWN",
+  "upChance": 65,
+  "downChance": 35,
   "confidence": 75,
   "trend": "short market trend summary",
   "patterns": ["Pattern 1", "Pattern 2"],
@@ -299,16 +323,62 @@ def cmd_mentor(question: str, context_json: str, language: str = "Hinglish"):
         )
         return {"ok": True, "engine": MODEL_VISION, "answer": (res.output_text or "").strip()}
 
-    # Offline Smart Beginner Mentor KB
+    # Offline Smart Context-Aware Beginner Mentor KB
+    try:
+        ctx = json.loads(context_json or "{}")
+    except Exception:
+        ctx = {}
+    vis = ctx.get("vision") or {}
+    scn = ctx.get("scanner") or ctx
     q = question.lower()
-    if "stop" in q or "sl" in q:
-        ans = "Stop-Loss (SL) hamesha nearest **Swing Low** (Buy mein) ya **Swing High** (Sell mein) ke thoda bahar lagayein — ATR (volatility) jitna buffer chhodein taaki fake wick se SL hit na ho. Per trade max **1% se 2% capital** risk karein."
-    elif "breakout" in q or "fake" in q:
-        ans = "Fake breakout se bachne ke liye 3 rules follow karein:\n1. Breakout candle Resistance/Support ke bahar **CLOSE** honi chahiye (sirf wick nahi).\n2. Volume average se high hona chahiye.\n3. Safest entry **Retest** par hoti hai jab price toote hue level ko touch karke wapas moode."
-    elif "candle" in q or "pattern" in q:
-        ans = "Beginners ke liye 4 sabse powerful candlesticks:\n1. **Hammer** (Support par bottom wick lambi -> Up reversal)\n2. **Shooting Star** (Resistance par top wick lambi -> Down reversal)\n3. **Bullish Engulfing** (Badi Green candle pichhli Red ko nigal le)\n4. **Inside Bar Breakout** (Consolidation ke baad fast move)."
+    active_name = "Uploaded Chart Screenshot" if vis else scn.get("symbol", "Active Chart")
+    d_call = vis.get("directCall") or scn.get("directCall") or "WAIT"
+    up_ch = vis.get("upChance") or scn.get("upChance") or 52
+    dn_ch = vis.get("downChance") or scn.get("downChance") or (100 - int(up_ch))
+    sig_val = vis.get("signal") or scn.get("signal") or "WAIT"
+    rsi_val = vis.get("chartRsi") or scn.get("rsi") or 50
+    flash_warn = " ⚠️ Is chart mein ek bada OTC flash-spike bhi dikha hai, isliye risk zyada hai." if vis.get("flashAnomaly") else ""
+
+    if any(w in q for w in ["hi", "hello", "hey", "namaste", "kaise", "bhai", "haal"]):
+        ans = (
+            f"Namaste! Main TradeNova AI hoon 👋. Abhi mere paas **{active_name}** ka data loaded hai "
+            f"(Verdict: **{d_call}**, Upar {up_ch}% vs Neeche {dn_ch}%). "
+            "Aap poochh sakte hain: *'Abhi buy karu ya sell?'*, *'Upar jayega ya neeche?'*, *'Kitna paisa lagau?'* ya koi bhi chart sawaal!"
+        )
+    elif any(w in q for w in ["upar", "niche", "neeche", "up", "down", "buy", "sell", "call", "put", "trade", "karu", "lu", "batao", "direction"]):
+        lean_word = "UPAR (BUY / CALL)" if int(up_ch) >= 50 else "NEECHE (SELL / PUT)"
+        ans = (
+            f"**{active_name}** ka seedha AI hisaab: Abhi lean **{lean_word}** ki taraf hai — **{up_ch}% Upar vs {dn_ch}% Neeche** "
+            f"(Status: {sig_val}, RSI: {rsi_val}).{flash_warn}\n\n"
+            f"👉 **Kya karein:** Agar aap entry le rahe hain toh next candle confirmation dekhein, chhota lot/amount lagayein (max 1%-2% capital), aur Stop-Loss zaroor lagayein. Agar market flat/WAIT zone mein hai toh zabardasti bada paisa na lagayein!"
+        )
+    elif any(w in q for w in ["kitna", "paisa", "amount", "capital", "money", "lot", "qty", "invest"]):
+        ans = (
+            "Beginners ke liye **1%–2% Rule** best hai:\n"
+            "• Agar aapka capital ₹10,000 hai, toh ek trade par ₹100–₹200 se zyada risk na lein (1m binary mein ₹20–₹50 per trade theek hai).\n"
+            "• Kabhi bhi loss recover karne ke liye double amount (Martingale) mat lagayein — 3 loss ke baad break lein!"
+        )
+    elif any(w in q for w in ["otc", "binary", "1m", "quotex", "olymp", "binomo", "formula"]):
+        ans = (
+            "OTC (Weekend/Broker) aur 1-minute binary charts mein broker/liquidity volatility se achanak bade crash ya spike candle aa sakte hain. "
+            "Pehle Paper/Demo mode mein practice karein, strong Support/Resistance par hi trade dekhein, aur kabhi bhi poore balance ka >2% ek click mein mat lagayein."
+        )
+    elif any(w in q for w in ["stop", "sl", "loss"]):
+        ans = "Stop-Loss (SL) hamesha nearest **Swing Low** (Buy mein) ya **Swing High** (Sell mein) ke thoda bahar lagayein — taaki fake wick se SL hit na ho. Per trade max **1% se 2% capital** risk karein."
+    elif any(w in q for w in ["breakout", "fake", "resistance", "support"]):
+        ans = "Fake breakout se bachne ke liye 3 rules follow karein:\n1. Breakout candle Resistance/Support ke bahar **CLOSE** honi chahiye (sirf wick nahi).\n2. Momentum strong hona chahiye.\n3. Safest entry **Retest** par hoti hai jab price level ko chhookar wapas moode."
+    elif any(w in q for w in ["candle", "pattern", "rsi", "macd"]):
+        ans = (
+            f"Abhi active RSI **{rsi_val}** hai (<30 oversold bounce zone, >70 overbought drop zone).\n"
+            "Beginners ke liye best patterns: **Hammer** (Support par upar), **Shooting Star** (Resistance par neeche), aur **Engulfing** candle close."
+        )
+    elif any(w in q for w in ["thanks", "thank", "shukriya", "ok", "theek", "good", "nice"]):
+        ans = f"Welcome! Jab bhi naya chart scan karein ya live price dekhna ho, bas poochh lena — main {active_name} par nazar rakhe hoon. Trade safe!"
     else:
-        ans = "Beginner Golden Rule: **Trend + Level + Confirmation = Safe Trade**. Pehle Higher Timeframe (1h/4h) par trend dekhein, Support/Resistance mark karein, RSI extreme na ho check karein, aur **1:2 Risk-Reward** ke bina trade mat lein. Deep personalized Q&A ke liye Settings mein `GEMINI_API_KEY` save karein!"
+        ans = (
+            f"Aapka sawaal suna! Abhi **{active_name}** par reading **{d_call}** ({up_ch}% Upar / {dn_ch}% Neeche, RSI {rsi_val}) chal rahi hai.{flash_warn} "
+            "Aap mujhse directly poochh sakte hain: *'Buy karu ya Sell?'*, *'Kitna invest karu?'*, *'SL kahan rakhu?'*, ya full AI chat ke liye Connect tab mein Free Gemini Key add karein."
+        )
     return {"ok": True, "engine": "offline-mentor", "answer": ans}
 
 

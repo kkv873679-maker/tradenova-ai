@@ -104,6 +104,10 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
   const isBull = score >= 62, isBear = score <= 38;
   const signal = score >= 76 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 24 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
   const confidence = isBull ? score : isBear ? 100 - score : Math.max(40, 100 - Math.abs(score - 50) * 2);
+  const upChance = score === 50 ? (rsiNow >= 50 || last.c >= last.o ? 52 : 48) : score;
+  const downChance = 100 - upChance;
+  const directionBias = upChance >= 50 ? 'UP' : 'DOWN';
+  const directCall = directionBias === 'UP' ? 'BUY / UPAR ↗' : 'SELL / NEECHE ↘';
 
   let sl, tp1, tp2;
   if (isBear) {
@@ -118,6 +122,7 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
 
   return {
     symbol, interval, price: fmtPrice(price), signal,
+    directCall, directionBias, upChance, downChance,
     direction: isBull ? 'LONG' : isBear ? 'SHORT' : 'NEUTRAL',
     confidence,
     metrics: { ema9: fmtPrice(e9), ema21: fmtPrice(e21), ema50: fmtPrice(e50), rsi14: Number(rsiNow.toFixed(1)), macdHist: Number(histNow.toFixed(4)), atr14: fmtPrice(atr), support: fmtPrice(nearestSup), resistance: fmtPrice(nearestRes) },

@@ -21,6 +21,8 @@ const state = {
   interval: '15m',
   candles: [],
   analysis: null,
+  visionAnalysis: null,
+  chatHistory: [],
   source: 'live-binance',
   uploadedBase64: '',
   uploadedImg: null,
@@ -41,6 +43,8 @@ const els = {
   visionCanvas: document.getElementById('visionCanvas'),
   visionPreview: document.getElementById('visionPreviewCard'),
   visionResult: document.getElementById('visionResultBox'),
+  visionChatCard: document.getElementById('visionChatCard'),
+  visionChatThread: document.getElementById('visionChatThread'),
   mentorThread: document.getElementById('mentorThread'),
   paperBalance: document.getElementById('paperBalance'),
   paperStats: document.getElementById('paperStatsRow'),
@@ -103,10 +107,30 @@ async function runMarketScan() {
   }
 }
 
+function buildDirectCallHtml(data) {
+  const up = Math.max(5, Math.min(95, Number(data.upChance ?? (/SELL|PUT|NEECHE|DOWN/i.test(String(data.directCall || data.signal)) ? 38 : 62))));
+  const dn = 100 - up;
+  const isUp = data.directionBias ? data.directionBias === 'UP' : up >= 50;
+  const isWait = /WAIT/i.test(String(data.signal || ''));
+  const title = isUp ? '🟢 UPAR JAYEGA (BUY / CALL ↗)' : '🔴 NEECHE JAYEGA (SELL / PUT ↘)';
+  const sub = isWait ? '⚠️ Halka Lean (Choppy/Resistance — Low Bet ya Wait Safer)' : '✅ Clear Directional Setup (Max 1%–2% Risk)';
+  return `
+    <div class="direct-call-banner ${isUp ? 'up' : 'down'}">
+      <div><strong>${title}</strong><small>${sub}</small></div>
+      <div style="text-align:right;"><b>${isUp ? up : dn}%</b><small style="display:block;">Bias</small></div>
+    </div>
+    <div class="prob-meter">
+      <div class="prob-labels"><span style="color:#0ecb81;">Upar ${up}%</span><span style="color:#f6465d;">Neeche ${dn}%</span></div>
+      <div class="prob-bar"><div class="prob-bar-up" style="width:${up}%"></div></div>
+    </div>
+  `;
+}
+
 function renderSignalVerdict(a) {
   const cls = a.direction === 'LONG' ? 'buy' : a.direction === 'SHORT' ? 'sell' : 'wait';
   const reasonsHtml = (a.reasonsHi || []).map((r) => `<li>${r}</li>`).join('');
   els.scanCard.innerHTML = `
+    ${buildDirectCallHtml(a)}
     <div class="signal-header">
       <span class="verdict-pill ${cls}">${a.signal}</span>
       <span class="conf-badge">Confluence <b>${a.confidence}%</b></span>
@@ -120,9 +144,15 @@ function renderSignalVerdict(a) {
     <ul class="reasons-list">${reasonsHtml}</ul>
     <div class="advice-banner">${a.beginnerAdvice}</div>
     <div class="form-row" style="margin-top:10px;">
-      <button id="btnTakePaper" class="btn-primary" style="flex:1;">+ Take Paper Trade (${a.direction === 'NEUTRAL' ? 'LONG' : a.direction})</button>
+      <button id="btnTakePaper" class="btn-primary" style="flex:1;">+ Paper Trade (${a.direction === 'NEUTRAL' ? (a.directionBias === 'DOWN' ? 'SHORT' : 'LONG') : a.direction})</button>
+      <button id="btnAskScannerAi" class="btn-outline">💬 AI se Poochein</button>
     </div>
   `;
+
+  document.getElementById('btnAskScannerAi').onclick = () => {
+    document.querySelector('#bottomNav .nav-btn[data-tab="tabMentor"]').click();
+    sendChatToAi(`${state.symbol} (${state.interval}) par upar jayega ya neeche? Buy karu ya Sell?`, els.mentorThread);
+  };
 
   document.getElementById('btnTakePaper').onclick = async () => {
     await journalAction({
@@ -177,6 +207,7 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
       imgElement: state.uploadedImg,
     });
     renderVisionOverlay(els.visionCanvas, state.uploadedImg, res.visualOverlay);
+    state.visionAnalysis = res;
     const sig = String(res.signal || 'WAIT');
     const cls = /BUY|CALL/i.test(sig) ? 'buy' : /SELL|PUT/i.test(sig) ? 'sell' : 'wait';
     const metaBadges = [
@@ -185,6 +216,7 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
     ].filter(Boolean).join('');
     els.visionResult.innerHTML = `
       <div class="signal-card">
+        ${buildDirectCallHtml(res)}
         <div class="signal-header">
           <span class="verdict-pill ${cls}">${sig}</span>
           <span class="conf-badge">${res.engine} • <b>${res.confidence || 65}%</b></span>
@@ -200,6 +232,9 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
         <ul class="reasons-list">${(res.checklist || []).map((c) => `<li>${c}</li>`).join('')}</ul>
       </div>
     `;
+    els.visionChatCard.classList.remove('hidden');
+    els.visionChatThread.innerHTML = '';
+    appendChatBubble(els.visionChatThread, 'ai', `Chart scan complete! Abhi lean: ${res.directCall || sig} (${res.upChance ?? 55}% Upar vs ${res.downChance ?? 45}% Neeche). Is chart par kuch bhi poochhein!`);
   } catch (err) {
     els.visionResult.innerHTML = `<div class="card" style="color:#f6465d;">Error: ${err.message}</div>`;
   }
@@ -223,39 +258,54 @@ function updateCalc() {
   document.getElementById(id).addEventListener('input', updateCalc);
 });
 
-async function sendMentor(qText) {
+function appendChatBubble(threadEl, role, text) {
+  const b = document.createElement('div');
+  b.className = `msg-bubble ${role}`;
+  b.textContent = text;
+  threadEl.appendChild(b);
+  threadEl.scrollTop = threadEl.scrollHeight;
+  return b;
+}
+
+async function sendChatToAi(qText, threadEl = els.mentorThread) {
   const q = qText.trim();
   if (!q) return;
-  const uMsg = document.createElement('div');
-  uMsg.className = 'msg-bubble user';
-  uMsg.textContent = q;
-  els.mentorThread.appendChild(uMsg);
-
-  const aMsg = document.createElement('div');
-  aMsg.className = 'msg-bubble ai';
-  aMsg.textContent = 'Thinking...';
-  els.mentorThread.appendChild(aMsg);
-  els.mentorThread.scrollTop = els.mentorThread.scrollHeight;
+  appendChatBubble(threadEl, 'user', q);
+  const aMsg = appendChatBubble(threadEl, 'ai', 'Soch raha hoon...');
 
   try {
-    const ctx = state.analysis ? { symbol: state.symbol, price: state.analysis.price, signal: state.analysis.signal, rsi: state.analysis.metrics.rsi14 } : {};
+    const ctx = {
+      scanner: state.analysis ? {
+        symbol: state.symbol, interval: state.interval, price: state.analysis.price,
+        signal: state.analysis.signal, directCall: state.analysis.directCall,
+        upChance: state.analysis.upChance, downChance: state.analysis.downChance,
+        rsi: state.analysis.metrics.rsi14,
+      } : null,
+      vision: state.visionAnalysis ? {
+        signal: state.visionAnalysis.signal, directCall: state.visionAnalysis.directCall,
+        upChance: state.visionAnalysis.upChance, downChance: state.visionAnalysis.downChance,
+        chartRsi: state.visionAnalysis.chartRsi, flashAnomaly: state.visionAnalysis.flashAnomaly,
+      } : null,
+      history: state.chatHistory.slice(-6),
+    };
     const res = await askMentorQuestion(q, ctx, state.language);
     aMsg.textContent = res.answer;
+    state.chatHistory.push({ q, a: res.answer });
   } catch (err) {
     aMsg.textContent = `Error: ${err.message}`;
   }
-  els.mentorThread.scrollTop = els.mentorThread.scrollHeight;
+  threadEl.scrollTop = threadEl.scrollHeight;
 }
 
-document.getElementById('btnSendMentor').onclick = () => {
-  const inp = document.getElementById('mentorInput');
-  const txt = inp.value;
-  inp.value = '';
-  sendMentor(txt);
-};
-document.querySelectorAll('#quickQRow .q-chip').forEach((btn) => {
-  btn.onclick = () => sendMentor(btn.textContent);
-});
+function bindChatControls(inputId, btnId, quickSelector, threadEl) {
+  const inp = document.getElementById(inputId);
+  const send = () => { const t = inp.value; inp.value = ''; sendChatToAi(t, threadEl); };
+  document.getElementById(btnId).onclick = send;
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  document.querySelectorAll(quickSelector).forEach((btn) => { btn.onclick = () => sendChatToAi(btn.textContent, threadEl); });
+}
+bindChatControls('mentorInput', 'btnSendMentor', '#quickQRow .q-chip', els.mentorThread);
+bindChatControls('visionChatInput', 'btnSendVisionChat', '#visionQuickRow .q-chip', els.visionChatThread);
 
 // TAB 4: PAPER TRADING JOURNAL
 async function renderPaperTab() {
@@ -376,6 +426,7 @@ async function init() {
     els.aiBadge.className = 'pill live';
   }
   updateCalc();
+  appendChatBubble(els.mentorThread, 'ai', 'Namaste! Main TradeNova AI Coach hoon 👋. Poochhein: "Upar jayega ya neeche?", "Abhi Buy karu ya Sell?", ya koi bhi trading sawaal!');
   await runMarketScan();
 }
 

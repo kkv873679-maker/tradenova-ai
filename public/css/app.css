@@ -219,6 +219,34 @@ html, body {
 .verdict-pill.sell { background: rgba(246, 70, 93, 0.2); color: var(--red); border: 1px solid rgba(246, 70, 93, 0.45); }
 .verdict-pill.wait { background: rgba(240, 185, 11, 0.18); color: var(--gold); border: 1px solid rgba(240, 185, 11, 0.45); }
 
+.direct-call-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  font-weight: 800;
+}
+.direct-call-banner.up {
+  background: linear-gradient(135deg, rgba(14, 203, 129, 0.24), rgba(14, 203, 129, 0.08));
+  border: 1px solid rgba(14, 203, 129, 0.55);
+  color: #5ef2b6;
+}
+.direct-call-banner.down {
+  background: linear-gradient(135deg, rgba(246, 70, 93, 0.24), rgba(246, 70, 93, 0.08));
+  border: 1px solid rgba(246, 70, 93, 0.55);
+  color: #ff7e8f;
+}
+.direct-call-banner strong { font-size: 16px; display: block; color: #fff; }
+.direct-call-banner small { font-size: 11px; font-weight: 600; opacity: 0.92; }
+
+.prob-meter { margin-bottom: 10px; }
+.prob-labels { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; margin-bottom: 4px; }
+.prob-bar { height: 7px; border-radius: 99px; background: var(--red); overflow: hidden; display: flex; }
+.prob-bar-up { height: 100%; background: var(--green); transition: width 0.25s ease; }
+
 .conf-badge { font-size: 12px; color: var(--muted); font-weight: 700; }
 .conf-badge b { color: #fff; font-size: 15px; }
 
