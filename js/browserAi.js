@@ -1,4 +1,5 @@
 import { analyzeCandlesClient, generatePracticeCandlesClient } from './engine.js';
+export { analyzeCandlesClient, generatePracticeCandlesClient };
 
 const LS_KEY = 'tradenova_gemini_key';
 const LS_PROVIDERS = 'tradenova_ai_providers';
@@ -27,12 +28,12 @@ export async function deltaApi(path, method = 'GET', body = null) {
 
 export async function checkServerHealth() {
   const candidates = [];
-  if (isHttp) candidates.push('');
-  if (location.protocol !== 'https:') candidates.push('http://127.0.0.1:4700');
+  if (isHttp && location.hostname !== 'tradenova.local') candidates.push('');
+  if (location.hostname !== 'kkv873679-maker.github.io') candidates.push('http://127.0.0.1:4700');
   for (const base of new Set(candidates)) {
     try {
       const ctrl = new AbortController();
-      const tm = setTimeout(() => ctrl.abort(), 700);
+      const tm = setTimeout(() => ctrl.abort(), 450);
       const res = await fetch(`${base}/api/health`, { signal: ctrl.signal });
       clearTimeout(tm);
       const d = await res.json().catch(() => null);
@@ -61,10 +62,34 @@ export async function fetchMarketAndScan(symbol = 'BTCUSDT', interval = '15m') {
   if (serverOnline) {
     return apiJson(`/api/market/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`);
   }
-  const crypto = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT']);
-  if (crypto.has(symbol)) {
+  const sym = String(symbol || 'BTCUSDT').toUpperCase();
+  const deltaPairs = new Set(['BTCUSD', 'BTCUSDT', 'ETHUSD', 'ETHUSDT', 'SOLUSD', 'SOLUSDT', 'BNBUSD', 'BNBUSDT', 'XRPUSD', 'XRPUSDT']);
+  if (deltaPairs.has(sym)) {
+    const dSym = sym.endsWith('USDT') ? `${sym.slice(0, -4)}USD` : sym;
+    const stepMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+    const step = stepMap[interval] || 900;
+    const end = Math.floor(Date.now() / 1000) + 3600;
+    const start = end - 100 * step - 3600;
     try {
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=100`);
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 2400);
+      const r = await fetch(`https://api.india.delta.exchange/v2/history/candles?resolution=${interval}&symbol=${dSym}&start=${start}&end=${end}`, { signal: ctrl.signal });
+      clearTimeout(tm);
+      if (r.ok) {
+        const j = await r.json();
+        const raw = j?.result || [];
+        if (Array.isArray(raw) && raw.length >= 30) {
+          const candles = raw.map((k) => ({ t: +k.time * 1000, o: +k.open, h: +k.high, l: +k.low, c: +k.close, v: +(k.volume || 0) })).sort((a, b) => a.t - b.t);
+          return { source: 'live-delta', symbol, interval, candles, analysis: analyzeCandlesClient(candles, symbol, interval) };
+        }
+      }
+    } catch {}
+    try {
+      const binSym = sym.endsWith('USDT') ? sym : `${sym.replace(/USD$/, '')}USDT`;
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 2000);
+      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${binSym}&interval=${interval}&limit=100`, { signal: ctrl.signal });
+      clearTimeout(tm);
       if (r.ok) {
         const raw = await r.json();
         const candles = raw.map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));

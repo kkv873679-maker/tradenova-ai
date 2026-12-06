@@ -1,11 +1,13 @@
 import { renderCandlestickChart, renderVisionOverlay } from './chartCanvas.js';
 import {
+  analyzeCandlesClient,
   analyzeChartScreenshot,
   apiJson,
   askMentorQuestion,
   checkServerHealth,
   deltaApi,
   fetchMarketAndScan,
+  generatePracticeCandlesClient,
   getLocalGeminiKey,
   getLocalProviders,
   isServerOnline,
@@ -28,6 +30,8 @@ const state = {
   chatHistory: [],
   tvMode: false,
   pendingDeltaOrder: null,
+  allTrades: [],
+  balance: 1000000,
   aiProvider: 'auto',
   source: 'live-binance',
   uploadedBase64: '',
@@ -44,6 +48,15 @@ const els = {
   hudPrice: document.getElementById('hudPrice'),
   hudPattern: document.getElementById('hudPatternPill'),
   klineCanvas: document.getElementById('klineCanvas'),
+  tradeKlineCanvas: document.getElementById('tradeKlineCanvas'),
+  tradeHudSymbol: document.getElementById('tradeHudSymbol'),
+  tradeHudPrice: document.getElementById('tradeHudPrice'),
+  tradeScanVerdictBox: document.getElementById('tradeScanVerdictBox'),
+  topDemoBal: document.getElementById('topDemoBal'),
+  topTradeCnt: document.getElementById('topTradeCnt'),
+  topLivePnl: document.getElementById('topLivePnl'),
+  tradeCountBadge: document.getElementById('tradeCountBadge'),
+  tradeOpenPnl: document.getElementById('tradeOpenPnl'),
   scanCard: document.getElementById('scanResultCard'),
   metricsGrid: document.getElementById('metricsGrid'),
   visionCanvas: document.getElementById('visionCanvas'),
@@ -86,23 +99,63 @@ function renderMarketControls() {
   });
 }
 
+function getLivePriceForTrade(tr) {
+  const symMatch = tr.symbol === state.symbol || `${tr.symbol.replace(/USD$/, '')}USDT` === state.symbol || tr.symbol.replace(/USDT$/, 'USD') === state.symbol.replace(/USDT$/, 'USD');
+  return symMatch && state.analysis ? Number(state.analysis.price) : Number(tr.entry);
+}
+
+function getOpenTradesForActiveSymbol() {
+  const act = state.symbol.replace(/USDT$/, 'USD');
+  return (state.allTrades || []).filter((t) => t.status === 'OPEN' && t.symbol.replace(/USDT$/, 'USD') === act);
+}
+
+function syncHeaderPortfolioStrip() {
+  const trades = state.allTrades || [];
+  const open = trades.filter((t) => t.status === 'OPEN');
+  let openPnl = 0;
+  open.forEach((tr) => {
+    const px = getLivePriceForTrade(tr);
+    const pct = tr.direction === 'SHORT' ? (tr.entry - px) / tr.entry : (px - tr.entry) / tr.entry;
+    openPnl += Number(tr.sizeUsd || 1000) * pct;
+  });
+  const balFmt = `$${Number(state.balance || 1000000).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  const pnlTxt = `${openPnl >= 0 ? '+' : ''}$${openPnl.toFixed(2)}`;
+  const pnlCol = openPnl >= 0 ? '#0ecb81' : '#f6465d';
+  if (els.topDemoBal) els.topDemoBal.textContent = balFmt;
+  if (els.topTradeCnt) els.topTradeCnt.textContent = `${trades.length} (${open.length} Open)`;
+  if (els.topLivePnl) { els.topLivePnl.textContent = pnlTxt; els.topLivePnl.style.color = pnlCol; }
+  if (els.tradeCountBadge) els.tradeCountBadge.textContent = `${trades.length} (${open.length} Open)`;
+  if (els.tradeOpenPnl) { els.tradeOpenPnl.textContent = pnlTxt; els.tradeOpenPnl.style.color = pnlCol; }
+}
+
+function drawBothCharts() {
+  if (!state.candles.length || !state.analysis) return;
+  const openForSym = getOpenTradesForActiveSymbol();
+  renderCandlestickChart(els.klineCanvas, state.candles, state.analysis, openForSym);
+  if (els.tradeKlineCanvas) renderCandlestickChart(els.tradeKlineCanvas, state.candles, state.analysis, openForSym);
+}
+
 async function runMarketScan() {
   renderMarketControls();
   els.hudSymbol.textContent = `${state.symbol} • ${state.interval}`;
+  if (els.tradeHudSymbol) els.tradeHudSymbol.textContent = `${state.symbol} • ${state.interval}`;
   try {
     const res = await fetchMarketAndScan(state.symbol, state.interval);
     state.candles = res.candles || [];
     state.analysis = res.analysis;
     state.source = res.source;
 
-    els.feedBadge.textContent = state.source === 'live-binance' ? 'LIVE DATA' : 'PRACTICE';
-    els.feedBadge.className = `pill ${state.source === 'live-binance' ? 'live' : 'sim'}`;
+    const isLive = state.source === 'live-delta' || state.source === 'live-binance';
+    els.feedBadge.textContent = state.source === 'live-delta' ? 'LIVE DELTA' : isLive ? 'LIVE DATA' : 'PRACTICE';
+    els.feedBadge.className = `pill ${isLive ? 'live' : 'sim'}`;
 
     const a = state.analysis;
     els.hudPrice.textContent = String(a.price);
+    if (els.tradeHudPrice) els.tradeHudPrice.textContent = String(a.price);
     els.hudPattern.textContent = a.patterns?.[0]?.name || `${a.confidence}% Conf`;
-    renderCandlestickChart(els.klineCanvas, state.candles, a);
+    drawBothCharts();
     renderSignalVerdict(a);
+    syncHeaderPortfolioStrip();
 
     // Pre-fill Risk Calculator & Trade Ticket cleanly from active setup
     document.getElementById('calcEntry').value = a.tradeSetup.entry;
@@ -157,11 +210,18 @@ function renderSignalVerdict(a) {
     <ul class="reasons-list">${reasonsHtml}</ul>
     <div class="advice-banner">${a.beginnerAdvice}</div>
     <div class="form-row" style="margin-top:10px;">
-      <button id="btnTakePaper" class="btn-primary" style="flex:1;">⚡ Trade ($1M Demo / Delta)</button>
-      <button id="btnAskScannerAi" class="btn-outline">💬 AI se Poochein</button>
+      <button id="btnScanQuickBuy" class="btn-buy" style="flex:1;">🟢 BUY $1k</button>
+      <button id="btnScanQuickSell" class="btn-sell" style="flex:1;">🔴 SELL $1k</button>
+    </div>
+    <div class="form-row" style="margin-top:7px;">
+      <button id="btnTakePaper" class="btn-primary" style="flex:1;">⚡ Open Trade $1M / Delta</button>
+      <button id="btnAskScannerAi" class="btn-outline">💬 Ask AI</button>
     </div>
   `;
+  if (els.tradeScanVerdictBox) els.tradeScanVerdictBox.innerHTML = buildDirectCallHtml(a);
 
+  document.getElementById('btnScanQuickBuy').onclick = () => quickScannerDemoTrade('LONG', a);
+  document.getElementById('btnScanQuickSell').onclick = () => quickScannerDemoTrade('SHORT', a);
   document.getElementById('btnAskScannerAi').onclick = () => {
     document.querySelector('#bottomNav .nav-btn[data-tab="tabMentor"]').click();
     sendChatToAi(`${state.symbol} (${state.interval}) par upar jayega ya neeche? Buy karu ya Sell?`, els.mentorThread);
@@ -169,12 +229,11 @@ function renderSignalVerdict(a) {
 
   document.getElementById('btnTakePaper').onclick = () => {
     const trSym = document.getElementById('trSymbol');
-    const cleanSym = state.symbol.endsWith('USDT') ? `${state.symbol.slice(0, -4)}USD` : state.symbol;
-    if ([...trSym.options].some((o) => o.value === cleanSym)) trSym.value = cleanSym;
+    if ([...trSym.options].some((o) => o.value === state.symbol)) trSym.value = state.symbol;
     document.getElementById('trEntry').value = a.tradeSetup.entry;
     document.getElementById('trSl').value = a.tradeSetup.stopLoss;
     document.querySelector('#bottomNav .nav-btn[data-tab="tabPaper"]').click();
-    showToast(`${cleanSym} Ticket ready — BUY ya SELL tap karein!`);
+    showToast(`${state.symbol} Chart + Ticket ready!`);
   };
 
   const m = a.metrics;
@@ -348,34 +407,55 @@ document.getElementById('btnModeTv').onclick = () => {
   loadTradingViewWidget();
 };
 
+async function quickScannerDemoTrade(direction, a) {
+  await journalAction({
+    action: 'open',
+    symbol: state.symbol,
+    direction,
+    entry: a.tradeSetup.entry,
+    stopLoss: direction === 'LONG' ? a.tradeSetup.stopLoss : Number((a.price * 1.015).toFixed(2)),
+    takeProfit: direction === 'LONG' ? a.tradeSetup.takeProfit1 : Number((a.price * 0.975).toFixed(2)),
+    sizeUsd: 1000,
+  });
+  showToast(`$1,000 ${direction} opened on ${state.symbol}!`);
+  await renderPaperTab();
+}
+
 // TAB 4: $1M DEMO TRADING & DELTA EXCHANGE EXECUTION
 async function renderPaperTab() {
   const j = await journalAction();
   const bal = Number(j.balance ?? 1000000);
+  state.balance = bal;
+  state.allTrades = j.trades || [];
   els.paperBalance.textContent = `$${bal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const closed = (j.trades || []).filter((t) => t.status === 'CLOSED');
+  syncHeaderPortfolioStrip();
+  drawBothCharts();
+  const closed = state.allTrades.filter((t) => t.status === 'CLOSED');
   const wins = closed.filter((t) => t.pnl > 0).length;
   const winRate = closed.length ? Math.round((wins / closed.length) * 100) : 0;
 
   els.paperStats.innerHTML = `
-    <div class="metric-tile"><small>Total Trades</small><strong>${(j.trades || []).length}</strong></div>
+    <div class="metric-tile"><small>Total Trades</small><strong>${state.allTrades.length} (${state.allTrades.filter((t) => t.status === 'OPEN').length} Open)</strong></div>
     <div class="metric-tile"><small>Win Rate</small><strong>${winRate}% (${wins}/${closed.length})</strong></div>
   `;
 
   els.paperList.innerHTML = '';
-  if (!j.trades?.length) {
-    els.paperList.innerHTML = '<div class="card muted-txt">No trades yet. Upar BUY / SELL button dabakar apna $1,000,000 Demo ya Delta Live trade lagayein!</div>';
+  if (!state.allTrades.length) {
+    els.paperList.innerHTML = '<div class="card muted-txt">No trades yet. Upar chart scan karke BUY ya SELL button dabakar apna $1,000,000 Demo trade lagayein!</div>';
     return;
   }
 
-  j.trades.forEach((tr) => {
+  state.allTrades.forEach((tr) => {
     const row = document.createElement('div');
     row.className = 'trade-row';
-    const livePx = (tr.symbol === state.symbol || tr.symbol.replace('USD', 'USDT') === state.symbol) && state.analysis ? state.analysis.price : tr.entry;
+    const livePx = getLivePriceForTrade(tr);
+    const livePct = tr.direction === 'SHORT' ? (tr.entry - livePx) / tr.entry : (livePx - tr.entry) / tr.entry;
+    const liveUsdPnl = Number(((tr.sizeUsd || 1000) * livePct).toFixed(2));
     row.innerHTML = `
       <div>
         <strong>${tr.symbol} • ${tr.direction} ($${tr.sizeUsd})</strong>
-        <div class="muted-txt">Entry ${tr.entry} | SL ${tr.stopLoss} | TP ${tr.takeProfit}</div>
+        <div class="muted-txt">Entry ${tr.entry} | Live ${livePx} | SL ${tr.stopLoss}</div>
+        ${tr.status === 'OPEN' ? `<div style="font-size:11px;font-weight:700;color:${liveUsdPnl >= 0 ? '#0ecb81' : '#f6465d'};">Live P&L: ${liveUsdPnl >= 0 ? '+' : ''}$${liveUsdPnl}</div>` : ''}
       </div>
     `;
     if (tr.status === 'OPEN') {
@@ -397,6 +477,19 @@ async function renderPaperTab() {
     els.paperList.appendChild(row);
   });
 }
+
+document.getElementById('scanAcctBar').onclick = () => document.querySelector('#bottomNav .nav-btn[data-tab="tabPaper"]').click();
+document.getElementById('btnTradeScanAi').onclick = async () => {
+  await runMarketScan();
+  if (state.analysis) showToast(`${state.symbol}: ${state.analysis.directCall}`);
+};
+document.getElementById('trSymbol').onchange = (e) => {
+  state.symbol = e.target.value;
+  runMarketScan();
+};
+document.querySelectorAll('#trQuickSizes .q-chip').forEach((btn) => {
+  btn.onclick = () => { document.getElementById('trSize').value = btn.dataset.sz; };
+});
 
 document.getElementById('trAccountMode').onchange = (e) => {
   const isDelta = e.target.value === 'delta';
@@ -571,6 +664,14 @@ async function init() {
     el.innerHTML = svgIcon(el.dataset.icon, 19);
   });
 
+  // Instant 0ms candlestick render before async live network fetch
+  const bootCandles = generatePracticeCandlesClient(state.symbol, state.interval, 90);
+  state.candles = bootCandles;
+  state.analysis = analyzeCandlesClient(bootCandles, state.symbol, state.interval);
+  renderMarketControls();
+  drawBothCharts();
+  renderSignalVerdict(state.analysis);
+
   const h = await checkServerHealth();
   if (h.aiProvider) state.aiProvider = h.aiProvider;
   if (h.hasGeminiKey || h.hasOpenaiKey || h.hasClaudeKey || getLocalGeminiKey()) {
@@ -580,6 +681,7 @@ async function init() {
   if (h.hasDeltaKey) syncDeltaAccountView().catch(() => {});
   updateCalc();
   appendChatBubble(els.mentorThread, 'ai', 'Namaste! Main TradeNova AI Coach hoon 👋. Poochhein: "Upar jayega ya neeche?", "Abhi Buy karu ya Sell?", ya koi bhi trading sawaal!');
+  await renderPaperTab();
   await runMarketScan();
 }
 
