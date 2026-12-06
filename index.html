@@ -9,7 +9,7 @@
     body { margin: 0; background: #0b0e14; color: #f0f4fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hidden { display: none !important; }
   </style>
-  <link rel="stylesheet" href="css/app.css?v=1.1" />
+  <link rel="stylesheet" href="css/app.css?v=1.1.1" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -93,6 +93,23 @@
         </div>
 
         <div id="visionResultBox"></div>
+
+        <div id="visionChatCard" class="card hidden">
+          <div class="card-head">
+            <strong>AI se Seedhi Baatcheet (Is Chart Par)</strong>
+            <small>Upar/Neeche • Entry • Risk</small>
+          </div>
+          <div class="quick-qs" id="visionQuickRow">
+            <button class="q-chip">Upar jayega ya neeche?</button>
+            <button class="q-chip">Abhi Buy/Call lu kya?</button>
+            <button class="q-chip">Kitna paisa lagau?</button>
+          </div>
+          <div id="visionChatThread" class="mentor-thread"></div>
+          <div class="mentor-input-row">
+            <input id="visionChatInput" class="txt-input" placeholder="Is screenshot ke baare mein poochein..." />
+            <button id="btnSendVisionChat" class="btn-primary sm">Send</button>
+          </div>
+        </div>
       </section>
 
       <!-- TAB 3: AI MENTOR & RISK CALCULATOR -->
@@ -125,10 +142,11 @@
             <small>Ask anything step-by-step</small>
           </div>
           <div class="quick-qs" id="quickQRow">
+            <button class="q-chip">Upar jayega ya neeche?</button>
+            <button class="q-chip">Abhi Buy karu ya Sell?</button>
             <button class="q-chip">Stop-Loss kahan lagayein?</button>
+            <button class="q-chip">Kitna paisa lagau?</button>
             <button class="q-chip">Fake breakout kaise pakdein?</button>
-            <button class="q-chip">Best candlestick patterns?</button>
-            <button class="q-chip">Active chart par trade lu ya wait karu?</button>
           </div>
           <div id="mentorThread" class="mentor-thread"></div>
           <div class="mentor-input-row">
@@ -209,6 +227,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="js/app.js?v=1.1"></script>
+  <script type="module" src="js/app.js?v=1.1.1"></script>
 </body>
 </html>

@@ -97,7 +97,7 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
   if (key) {
     const pureB64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
     const mime = (/^data:([^;]+);/.exec(imageBase64) || [])[1] || 'image/png';
-    const prompt = `You are TradeNova Pro Analyst coaching a beginner in ${language} for ${style} trading. ${note || ''} Return STRICT JSON only: {"signal":"STRONG BUY|BUY|WAIT (NO TRADE)|SELL|STRONG SELL","confidence":75,"trend":"...","patterns":["..."],"entryZone":"...","stopLoss":"...","takeProfit1":"...","takeProfit2":"...","riskReward":"1 : 2.0","visualOverlay":{"entryY":0.5,"slY":0.62,"tpY":0.3,"resY":0.24,"supY":0.72},"checklist":["..."],"explanation":"..."}`;
+    const prompt = `You are TradeNova Pro Analyst coaching a beginner in ${language} for ${style} trading. ${note || ''} Return STRICT JSON only: {"signal":"STRONG BUY|BUY|WAIT (NO TRADE)|SELL|STRONG SELL","directCall":"BUY / UPAR ↗|SELL / NEECHE ↘","directionBias":"UP|DOWN","upChance":65,"downChance":35,"confidence":75,"trend":"...","patterns":["..."],"entryZone":"...","stopLoss":"...","takeProfit1":"...","takeProfit2":"...","riskReward":"1 : 2.0","visualOverlay":{"entryY":0.5,"slY":0.62,"tpY":0.3,"resY":0.24,"supY":0.72},"checklist":["..."],"explanation":"..."}`;
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
@@ -195,6 +195,12 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
     conf = flashAnomaly ? 59 : 71;
   }
 
+  const leanRaw = 50 + (cur.bull ? 10 : -10) + (bullRecent - bearRecent) * 4 + (chartRsi > 53 ? 6 : chartRsi < 47 ? -6 : 0) + (posInRange > 0.84 ? -5 : posInRange < 0.16 ? 5 : 0);
+  const upChance = Math.max(18, Math.min(84, Math.round(leanRaw)));
+  const downChance = 100 - upChance;
+  const directionBias = upChance >= 50 ? 'UP' : 'DOWN';
+  const directCall = directionBias === 'UP' ? 'BUY / UPAR ↗' : 'SELL / NEECHE ↘';
+
   const resY = Number((0.17 + (1 - rHigh / 100) * 0.6).toFixed(2));
   const supY = Number((0.17 + (1 - rLow / 100) * 0.6).toFixed(2));
   const entryY = Number(Math.max(0.19, Math.min(0.75, 0.17 + (1 - cur.c / 100) * 0.6)).toFixed(2));
@@ -203,6 +209,10 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
     ok: true,
     engine: 'browser-pixel-candle-ai',
     signal,
+    directCall,
+    directionBias,
+    upChance,
+    downChance,
     confidence: conf,
     candlesExtracted: candles.length,
     chartRsi,
@@ -216,7 +226,7 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
     riskReward: isBin ? 'Fixed Payout' : '1 : 2.0',
     visualOverlay: { entryY, slY: Math.min(0.79, entryY + 0.11), tpY: Math.max(0.18, entryY - 0.16), resY, supY },
     checklist: ['Resistance touch par turant entry na lein', 'Max 1%-2% risk rakhein', 'Full price OCR ke liye Connect tab mein Free Gemini Key daalein'],
-    explanation: `Pixel-to-Candle AI (${candles.length} candles, RSI ${chartRsi}): ${bullRecent} Green vs ${bearRecent} Red recent candles.${flashAnomaly ? ' ⚠️ Sudden sharp spike detected!' : ''}`,
+    explanation: `Seedha Verdict: ${directionBias === 'UP' ? 'UPAR (BUY / CALL)' : 'NEECHE (SELL / PUT)'} (${upChance}% Upar vs ${downChance}% Neeche) | ${candles.length} candles, RSI ${chartRsi}. ${bullRecent} Green vs ${bearRecent} Red recent.${flashAnomaly ? ' ⚠️ Sudden sharp spike detected!' : ''}`,
   };
 }
 
@@ -231,19 +241,35 @@ export async function askMentorQuestion(question, context, language = 'Hinglish'
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
       body: JSON.stringify({
         model: 'gemini-3.8-flash',
-        input: [{ type: 'text', text: `Reply concisely in honest ${language} as a trading mentor (no fake guarantees). Context: ${JSON.stringify(context)}. Question: ${question}` }],
+        input: [{ type: 'text', text: `Reply concisely in honest ${language} as a trading mentor (never guarantee profit). Context: ${JSON.stringify(context)}. Question: ${question}` }],
       }),
     });
     const d = await res.json().catch(() => ({}));
     const txt = extractRestText(d);
     if (res.ok && txt) return { ok: true, engine: 'gemini-3.8-flash', answer: txt };
   }
+  const vis = context?.vision || null;
+  const scn = context?.scanner || context || {};
+  const activeName = vis ? 'Uploaded Chart Screenshot' : (scn.symbol || 'Active Chart');
+  const dCall = vis?.directCall || scn.directCall || 'BUY / UPAR ↗';
+  const upCh = vis?.upChance ?? scn.upChance ?? 52;
+  const dnCh = vis?.downChance ?? scn.downChance ?? (100 - upCh);
+  const rsiVal = vis?.chartRsi ?? scn.rsi ?? 50;
   const q = question.toLowerCase();
-  const answer = q.includes('stop') || q.includes('sl')
-    ? 'Stop-Loss (SL) hamesha swing low/high ke just bahar lagayein. Max 1%-2% risk per trade rakhein.'
-    : q.includes('breakout')
-      ? 'Fake breakout se bachne ke liye candle close + volume check karein, aur retest entry lein.'
-      : 'Rule: Higher timeframe trend dekhein, Support/Resistance mark karein, aur 1:2 Risk-Reward ke saath paper trade se practice karein.';
+  let answer;
+  if (/^(hi|hello|hey|namaste|bhai)|kaise ho|kya haal/.test(q)) {
+    answer = `Namaste! Main TradeNova AI hoon 👋. Abhi ${activeName} loaded hai (Verdict: ${dCall}, Upar ${upCh}% vs Neeche ${dnCh}%). Poochho: "Upar jayega ya neeche?" ya "Kitna paisa lagau?"`;
+  } else if (/upar|niche|neeche|buy|sell|call|put|direction|karu|lu|batao/.test(q)) {
+    answer = `${activeName} par abhi lean ${upCh >= 50 ? 'UPAR (BUY / CALL)' : 'NEECHE (SELL / PUT)'} ka hai (${upCh}% Upar vs ${dnCh}% Neeche, RSI ${rsiVal}). Next candle close confirm hone par chhote risk (1%-2%) se entry dekh sakte hain.${vis?.flashAnomaly ? ' ⚠️ OTC flash spike dikha hai — extra careful rahein!' : ''}`;
+  } else if (/kitna|paisa|amount|capital|invest|lot|qty/.test(q)) {
+    answer = 'Max 1%–2% Rule follow karein: ₹10,000 account par ek trade mein sirf ₹100–₹200 risk (ya 1m binary par ₹20–₹50). Loss recover karne ke liye kabhi double (Martingale) mat lagayein.';
+  } else if (/stop|sl|loss/.test(q)) {
+    answer = 'Stop-Loss (SL) hamesha swing low/high ke just bahar lagayein aur max 1%-2% risk per trade rakhein.';
+  } else if (/breakout|fake/.test(q)) {
+    answer = 'Fake breakout se bachne ke liye candle close + volume check karein, aur retest entry lein.';
+  } else {
+    answer = `${activeName}: ${dCall} (${upCh}% Upar / ${dnCh}% Neeche, RSI ${rsiVal}). Aap poochh sakte hain: "Upar jayega ya neeche?", "Kitna amount lagau?", ya "SL kahan rakhu?".`;
+  }
   return { ok: true, engine: 'offline-mentor', answer };
 }
 
