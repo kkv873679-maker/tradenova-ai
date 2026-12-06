@@ -29,90 +29,178 @@ def sanitize_err(err) -> str:
     return re.sub(r"\s+", " ", msg).strip()[:420]
 
 
+def extract_candles_from_roi(bull_mask, bear_mask, rh: int, rw: int):
+    """Reconstruct individual candlesticks left-to-right from green/red pixel masks."""
+    col_bull = np.sum(bull_mask, axis=0)
+    col_bear = np.sum(bear_mask, axis=0)
+    active = (col_bull + col_bear) >= 3
+
+    candles = []
+    x = 0
+    while x < rw:
+        if not active[x]:
+            x += 1
+            continue
+        x_start = x
+        while x < rw and active[x] and (x - x_start) < max(6, rw // 25):
+            x += 1
+        seg_b = bull_mask[:, x_start:x]
+        seg_r = bear_mask[:, x_start:x]
+        b_cnt = int(np.sum(seg_b))
+        r_cnt = int(np.sum(seg_r))
+        is_bull = b_cnt >= r_cnt
+        ys = np.where((seg_b | seg_r).any(axis=1))[0]
+        if len(ys) == 0:
+            continue
+        top_y = float(ys[0])
+        bot_y = float(ys[-1])
+        # Normalized price (top=100, bottom=0)
+        high_p = 100.0 * (1.0 - top_y / float(rh))
+        low_p = 100.0 * (1.0 - bot_y / float(rh))
+        mid_span = max(0.8, (high_p - low_p) * 0.65)
+        mid_p = (high_p + low_p) * 0.5
+        o_p = mid_p - mid_span * 0.5 if is_bull else mid_p + mid_span * 0.5
+        c_p = mid_p + mid_span * 0.5 if is_bull else mid_p - mid_span * 0.5
+        candles.append({
+            "o": o_p,
+            "h": high_p,
+            "l": low_p,
+            "c": c_p,
+            "bull": is_bull,
+            "top_frac": top_y / float(rh),
+            "bot_frac": bot_y / float(rh),
+            "span": high_p - low_p,
+        })
+    return candles
+
+
+def compute_rsi_simple(closes, period=9):
+    if len(closes) <= period:
+        return 50.0
+    gains, losses = [], []
+    for i in range(1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        gains.append(max(0.0, d))
+        losses.append(max(0.0, -d))
+    ag = sum(gains[-period:]) / float(period)
+    al = sum(losses[-period:]) / float(period)
+    if al < 1e-6:
+        return 92.0 if ag > 0 else 50.0
+    rs = ag / al
+    return round(100.0 - 100.0 / (1.0 + rs), 1)
+
+
 def analyze_screenshot_offline(image_path: str, style: str = "Intraday", language: str = "Hinglish"):
-    """Extract genuine green/red candle density and horizontal price congestion levels from a chart screenshot."""
+    """Pixel-to-Candle Reconstructor + Multi-Indicator Pattern & Flash-Crash Analyzer."""
     img = Image.open(image_path).convert("RGB")
     w, h = img.size
     arr = np.asarray(img, dtype=np.int16)
 
-    # Crop central chart region (avoid top phone status bar & bottom toolbar)
-    y0, y1 = int(h * 0.14), int(h * 0.84)
-    x0, x1 = int(w * 0.05), int(w * 0.88)
+    # Crop central candlestick window (avoids left 49%/51% meter & bottom BUY/PUT buttons)
+    y0, y1 = int(h * 0.17), int(h * 0.77)
+    x0, x1 = int(w * 0.08), int(w * 0.80)
     roi = arr[y0:y1, x0:x1]
+    rh, rw = max(1, roi.shape[0]), max(1, roi.shape[1])
     r, g, b = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
 
-    # Bullish green vs bearish red pixel masks (works across TradingView, Groww, Binance, Zerodha themes)
-    bull_mask = (g > r + 24) & (g > b + 15) & (g > 75)
-    bear_mask = (r > g + 24) & (r > b + 15) & (r > 75)
+    bull_mask = (g > r + 22) & (g > b + 14) & (g > 72)
+    bear_mask = (r > g + 22) & (r > b + 14) & (r > 72)
 
-    rw = max(1, roi.shape[1])
-    split = int(rw * 0.68)
-    recent_bull = int(np.sum(bull_mask[:, split:]))
-    recent_bear = int(np.sum(bear_mask[:, split:]))
-    total_bull = int(np.sum(bull_mask))
-    total_bear = int(np.sum(bear_mask))
+    candles = extract_candles_from_roi(bull_mask, bear_mask, rh, rw)
+    closes = [c["c"] for c in candles] if candles else [50.0, 50.0]
+    rsi_val = compute_rsi_simple(closes, min(9, max(3, len(closes) // 3)))
 
-    # Find horizontal congestion bands (Support/Resistance levels by candle pixel rows)
-    activity = np.sum(bull_mask | bear_mask, axis=1).astype(np.float32)
-    rh = max(1, len(activity))
-    top_slice = int(np.argmax(activity[: max(1, rh // 2)]))
-    bot_slice = max(1, rh // 2) + int(np.argmax(activity[max(1, rh // 2) :]))
-    res_pct = round(0.14 + (top_slice / float(rh)) * 0.70, 2)
-    sup_pct = round(0.14 + (bot_slice / float(rh)) * 0.70, 2)
+    recent = candles[-18:] if len(candles) >= 6 else candles
+    flash_anomaly = any(c["span"] > 38.0 for c in candles)
+    recent_high = max((c["h"] for c in recent), default=60.0)
+    recent_low = min((c["l"] for c in recent), default=40.0)
+    cur_c = candles[-1] if candles else {"c": 50.0, "o": 50.0, "h": 55.0, "l": 45.0, "bull": True, "top_frac": 0.45, "bot_frac": 0.55}
+    prev_c = candles[-2] if len(candles) >= 2 else cur_c
 
-    # Check vertical center of mass of candles on right side vs left side to infer slope
-    ys = np.arange(rh, dtype=np.float32)[:, None]
-    left_mass = (bull_mask | bear_mask)[:, : int(rw * 0.4)]
-    right_mass = (bull_mask | bear_mask)[:, split:]
-    left_y = float(np.sum(ys * left_mass) / max(1, np.sum(left_mass))) if np.sum(left_mass) else rh * 0.5
-    right_y = float(np.sum(ys * right_mass) / max(1, np.sum(right_mass))) if np.sum(right_mass) else rh * 0.5
+    # Recent candle count bias & position inside range
+    bull_recent = sum(1 for c in recent[-6:] if c["bull"])
+    bear_recent = len(recent[-6:]) - bull_recent
+    rng = max(5.0, recent_high - recent_low)
+    pos_in_range = (cur_c["c"] - recent_low) / rng  # 1.0 = pressing Resistance, 0.0 = at Support
 
-    slope_up = right_y < left_y - rh * 0.04
-    slope_down = right_y > left_y + rh * 0.04
-
-    if slope_up and recent_bull >= recent_bear:
-        signal = "BUY (Bullish Bias)"
-        trend = "Uptrend / Higher Lows"
-        conf = 68
-        entry_pct = round(max(0.22, min(0.76, right_y / float(rh) * 0.70 + 0.14)), 2)
-        sl_pct = min(0.84, round(entry_pct + 0.10, 2))
-        tp_pct = max(0.16, round(entry_pct - 0.18, 2))
-    elif slope_down and recent_bear > recent_bull:
-        signal = "SELL (Bearish Bias)"
-        trend = "Downtrend / Lower Highs"
-        conf = 68
-        entry_pct = round(max(0.22, min(0.76, right_y / float(rh) * 0.70 + 0.14)), 2)
-        sl_pct = max(0.16, round(entry_pct - 0.10, 2))
-        tp_pct = min(0.84, round(entry_pct + 0.18, 2))
+    patterns = []
+    if flash_anomaly:
+        patterns.append("Sudden Flash Crash / Spike (High Risk OTC/Volatility)")
+    if prev_c["bull"] != cur_c["bull"] and (cur_c["span"] > prev_c["span"] * 1.1):
+        patterns.append("Bullish Engulfing" if cur_c["bull"] else "Bearish Engulfing")
+    if pos_in_range > 0.85:
+        patterns.append("Testing Horizontal Resistance")
+    elif pos_in_range < 0.18:
+        patterns.append("Testing Horizontal Support")
     else:
-        signal = "WAIT (Consolidation)"
-        trend = "Sideways / Range-Bound"
-        conf = 52
-        entry_pct = 0.50
-        sl_pct = 0.65
-        tp_pct = 0.30
+        patterns.append("Mid-Range Momentum")
 
-    is_hi = "hind" in language.lower()
+    res_pct = round(0.17 + (1.0 - recent_high / 100.0) * 0.60, 2)
+    sup_pct = round(0.17 + (1.0 - recent_low / 100.0) * 0.60, 2)
+    entry_pct = round(max(0.19, min(0.75, 0.17 + (1.0 - cur_c["c"] / 100.0) * 0.60)), 2)
+
+    is_binary = "bin" in style.lower() or "1m" in style.lower()
+    has_prior_ceiling = bear_recent >= 1 and any(c["h"] >= recent_high - rng * 0.14 for c in recent[:-2])
+    if pos_in_range > 0.86 and cur_c["bull"] and has_prior_ceiling:
+        signal = "WAIT ⏸ (At Resistance)" if is_binary else "WAIT (Resistance Test)"
+        trend = "Bounce upar resistance (~top) ke bilkul paas"
+        conf = 58
+        sl_pct = min(0.79, round(entry_pct + 0.09, 2))
+        tp_pct = max(0.18, round(entry_pct - 0.12, 2))
+    elif cur_c["bull"] and bull_recent >= 4 and (not has_prior_ceiling or pos_in_range < 0.84):
+        signal = "CALL ↗ (Up Bias)" if is_binary else "BUY (Bullish Bias)"
+        trend = "Short-Term Uptrend / Momentum"
+        conf = 71 if not flash_anomaly else 59
+        sl_pct = min(0.79, round(entry_pct + 0.11, 2))
+        tp_pct = max(0.18, round(entry_pct - 0.18, 2))
+    elif (not cur_c["bull"]) and bear_recent >= 4 and pos_in_range > 0.18:
+        signal = "PUT ↘ (Down Bias)" if is_binary else "SELL (Bearish Bias)"
+        trend = "Short-Term Downtrend / Pressure"
+        conf = 71 if not flash_anomaly else 59
+        sl_pct = max(0.18, round(entry_pct - 0.11, 2))
+        tp_pct = min(0.79, round(entry_pct + 0.18, 2))
+    else:
+        signal = "WAIT ⏸ (No Clear Setup)" if is_binary else "WAIT (Range-Bound)"
+        trend = "Sideways Consolidation"
+        conf = 54
+        sl_pct = min(0.79, round(entry_pct + 0.10, 2))
+        tp_pct = max(0.18, round(entry_pct - 0.12, 2))
+
+    is_hi = "hi" in language.lower() or "hind" in language.lower()
+    crash_note = (
+        " ⚠️ Chart mein ek bahut bada flash crash/spike candle dikha (OTC trap risk high)."
+        if flash_anomaly and is_hi
+        else " ⚠️ Flash spike candle detected."
+        if flash_anomaly
+        else ""
+    )
     explanation = (
-        f"Offline Pixel Scanner ({style}): Chart ke right-side mein {recent_bull} green aur {recent_bear} red candle signals mile. "
-        f"Current trend '{trend}' lag raha hai. Upper resistance zone ~{int(res_pct*100)}% height par aur Support ~{int(sup_pct*100)}% par dikhta hai. "
-        "Exact numerical price values padhne aur deep pattern detection ke liye AI Settings mein apni GEMINI_API_KEY daalein!"
+        f"Pixel-to-Candle AI ({len(candles)} candles scanned, Micro-RSI {rsi_val}): "
+        f"Recent 6 candles mein {bull_recent} Green / {bear_recent} Red hain aur price range ke {int(pos_in_range * 100)}% zone par hai.{crash_note} "
+        + (
+            "Price abhi upper Resistance ke paas pahuncha hai — bina breakout close ke entry na lein."
+            if pos_in_range > 0.85
+            else "Confirmation candle close + Stop-Loss/small demo bet ke saath hi entry dekhein."
+        )
         if is_hi
-        else f"Offline Vision ({style}): Detected {recent_bull} bullish vs {recent_bear} bearish pixels in recent price action. Trend appears '{trend}'. Add GEMINI_API_KEY in Settings for full price OCR & pattern recognition."
+        else f"Pixel-to-Candle AI ({len(candles)} candles, RSI {rsi_val}): {bull_recent} green vs {bear_recent} red recently.{crash_note}"
     )
 
     return {
         "ok": True,
-        "engine": "offline-pixel-vision",
+        "engine": "pixel-candle-ai",
         "signal": signal,
         "confidence": conf,
         "trend": trend,
-        "patterns": ["Green/Red Momentum Cluster", "Horizontal S/R Density Zone"],
-        "entryZone": f"Visual Zone {int(entry_pct * 100)}% (Confirm Breakout Candle)",
-        "stopLoss": "Nearest Swing Low/High ke just bahar",
-        "takeProfit1": "Next Resistance / Support Zone (1:1.5)",
-        "takeProfit2": "Extended Trend Target (1:2.5)",
-        "riskReward": "1 : 2.0",
+        "candlesExtracted": len(candles),
+        "chartRsi": rsi_val,
+        "flashAnomaly": flash_anomaly,
+        "patterns": patterns,
+        "entryZone": f"Resistance cross > {int(pos_in_range * 100)}% zone" if pos_in_range > 0.85 else "Next Candle Open on Confirmation",
+        "stopLoss": "1-Min Expiry Close / Recent Swing outside" if is_binary else "Nearest Swing Low/High ke bahar",
+        "takeProfit1": "1m-2m Momentum Continuation" if is_binary else "Next S/R Level (1:1.5)",
+        "takeProfit2": "Extended Target (1:2.5)",
+        "riskReward": "83% Fixed Payout" if is_binary else "1 : 2.0",
         "visualOverlay": {
             "entryY": entry_pct,
             "slY": sl_pct,
@@ -121,9 +209,9 @@ def analyze_screenshot_offline(image_path: str, style: str = "Intraday", languag
             "supY": sup_pct,
         },
         "checklist": [
-            "1. Wait for current candle to CLOSE before entering (no FOMO mid-candle entry).",
-            "2. Risk max 1%–2% of your total capital on this single trade.",
-            "3. Always place Stop-Loss immediately after entry.",
+            "1. Agar Resistance par green candle touch ho toh bina rejection/breakout trade mat lein.",
+            "2. OTC / 1m charts mein sudden spike aa sakte hain — hamesha 1%–2% capital limit rakhein.",
+            "3. Exact asset price aur multi-indicator AI reading ke liye Connect tab mein Free Gemini API Key add karein.",
         ],
         "explanation": explanation,
     }

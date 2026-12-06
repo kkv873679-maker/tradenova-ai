@@ -25,8 +25,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
+  assert.equal(data.version, '1.1.0');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.0`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -52,6 +53,19 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   assert.equal(vis.status, 200);
   assert.equal(visData.ok, true);
   assert.ok(visData.signal.includes('BUY'));
+
+  const bin = await fetch(`${baseUrl}/api/vision/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ imageBase64: b64Img, style: 'Binary 1m', language: 'Hinglish' }),
+  });
+  const binData = await bin.json();
+  assert.equal(bin.status, 200);
+  assert.equal(binData.ok, true);
+  assert.ok(binData.candlesExtracted >= 3);
+  assert.equal(typeof binData.chartRsi, 'number');
+  assert.equal(typeof binData.flashAnomaly, 'boolean');
+  assert.ok(/CALL|PUT|WAIT/.test(binData.signal));
 
   const mnt = await fetch(`${baseUrl}/api/mentor/ask`, {
     method: 'POST',
