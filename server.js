@@ -14,7 +14,7 @@ const {
   saveSettings,
 } = require('./src/config');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('./src/indicators');
-const { fetchDeltaTicker, getDeltaAccount, normalizeDeltaSymbol, placeDeltaOrder } = require('./src/deltaExchange');
+const { fetchDeltaCandles, fetchDeltaTicker, getDeltaAccount, normalizeDeltaSymbol, placeDeltaOrder } = require('./src/deltaExchange');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -92,13 +92,20 @@ function runPythonVision(args, creds = '') {
 async function fetchLiveKlines(symbol = 'BTCUSDT', interval = '15m', limit = 120) {
   const sym = String(symbol || 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const intv = ['1m', '5m', '15m', '1h', '4h', '1d'].includes(interval) ? interval : '15m';
-  const cryptoPairs = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT']);
+  const deltaPairs = new Set(['BTCUSD', 'BTCUSDT', 'ETHUSD', 'ETHUSDT', 'SOLUSD', 'SOLUSDT', 'BNBUSD', 'BNBUSDT', 'XRPUSD', 'XRPUSDT']);
 
-  if (cryptoPairs.has(sym)) {
+  if (deltaPairs.has(sym)) {
     try {
+      const candles = await fetchDeltaCandles('india', sym, intv, limit);
+      return { source: 'live-delta', symbol: sym, interval: intv, candles };
+    } catch {
+      // Fall back to Binance or offline practice candles
+    }
+    try {
+      const binSym = sym.endsWith('USDT') ? sym : `${sym.replace(/USD$/, '')}USDT`;
       const ctrl = new AbortController();
-      const tm = setTimeout(() => ctrl.abort(), 3500);
-      const url = `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${intv}&limit=${limit}`;
+      const tm = setTimeout(() => ctrl.abort(), 2400);
+      const url = `https://api.binance.com/api/v3/klines?symbol=${binSym}&interval=${intv}&limit=${limit}`;
       const r = await fetch(url, { signal: ctrl.signal });
       clearTimeout(tm);
       if (r.ok) {
@@ -168,7 +175,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.3',
+      version: '1.1.4',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),

@@ -69,6 +69,28 @@ async function fetchDeltaTicker(env = 'india', symbol = 'BTCUSD') {
   return deltaRequest(env, 'GET', `/v2/tickers/${encodeURIComponent(sym)}`);
 }
 
+async function fetchDeltaCandles(env = 'india', symbol = 'BTCUSD', interval = '15m', limit = 120) {
+  const sym = normalizeDeltaSymbol(symbol);
+  const resSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+  const stepSec = resSecMap[interval] || 900;
+  const endSec = Math.floor(Date.now() / 1000) + 3600;
+  const startSec = endSec - limit * stepSec - 3600;
+  const query = `?resolution=${encodeURIComponent(interval)}&symbol=${encodeURIComponent(sym)}&start=${startSec}&end=${endSec}`;
+  const raw = await deltaRequest(env, 'GET', '/v2/history/candles', { query });
+  if (!Array.isArray(raw) || raw.length < 30) throw new Error(`Insufficient Delta candles for ${sym}`);
+  return raw
+    .map((k) => ({
+      t: Number(k.time) * 1000,
+      o: Number(k.open),
+      h: Number(k.high),
+      l: Number(k.low),
+      c: Number(k.close),
+      v: Number(k.volume || 0),
+    }))
+    .sort((a, b) => a.t - b.t)
+    .slice(-limit);
+}
+
 async function getDeltaProductId(env = 'india', symbol = 'BTCUSD') {
   const sym = normalizeDeltaSymbol(symbol);
   const key = `${env}:${sym}`;
@@ -108,6 +130,7 @@ module.exports = {
   normalizeDeltaSymbol,
   signDeltaRequest,
   fetchDeltaTicker,
+  fetchDeltaCandles,
   getDeltaProductId,
   getDeltaAccount,
   placeDeltaOrder,

@@ -1,4 +1,4 @@
-export function renderCandlestickChart(canvas, candles, analysis) {
+export function renderCandlestickChart(canvas, candles, analysis, openTrades = []) {
   const ctx = canvas.getContext('2d');
   const w = canvas.width;
   const h = canvas.height;
@@ -15,6 +15,10 @@ export function renderCandlestickChart(canvas, candles, analysis) {
     lo = Math.min(lo, analysis.tradeSetup.stopLoss, analysis.tradeSetup.takeProfit1);
     hi = Math.max(hi, analysis.tradeSetup.stopLoss, analysis.tradeSetup.takeProfit1);
   }
+  (openTrades || []).forEach((tr) => {
+    lo = Math.min(lo, Number(tr.entry), Number(tr.stopLoss || tr.entry));
+    hi = Math.max(hi, Number(tr.entry), Number(tr.takeProfit || tr.entry));
+  });
   const pad = Math.max(1e-9, (hi - lo) * 0.12);
   lo -= pad;
   hi += pad;
@@ -77,12 +81,25 @@ export function renderCandlestickChart(canvas, candles, analysis) {
     ctx.fillRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
   });
 
-  // EMA 9 & 21 Curves + Auto Trendlines
+  // EMA 9 & 21 Curves + Auto Trendlines + Open Trade Markers
   if (analysis?.series?.ema9) {
     drawCurve(ctx, analysis.series.ema9.slice(offset), step, toY, '#00e5ff');
     drawCurve(ctx, analysis.series.ema21.slice(offset), step, toY, '#f0b90b');
   }
   drawAutoTrendlines(ctx, visible, step, toY);
+  (openTrades || []).forEach((tr) => {
+    const col = tr.direction === 'SHORT' ? '#f6465d' : '#00e676';
+    drawHLine(ctx, plotW, toY(Number(tr.entry)), col, `MY ${tr.direction} $${tr.sizeUsd}`);
+  });
+  const lastC = visible[visible.length - 1];
+  if (lastC) {
+    const ly = toY(lastC.c);
+    ctx.fillStyle = lastC.c >= lastC.o ? '#0ecb81' : '#f6465d';
+    ctx.fillRect(plotW + 2, ly - 8, rightAxisW - 4, 16);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText(lastC.c >= 100 ? lastC.c.toFixed(1) : lastC.c.toFixed(3), plotW + 5, ly + 4);
+  }
 }
 
 function drawAutoTrendlines(ctx, candles, step, toY) {

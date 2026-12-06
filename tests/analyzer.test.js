@@ -26,9 +26,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.3');
+  assert.equal(data.version, '1.1.4');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.3`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.4`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 

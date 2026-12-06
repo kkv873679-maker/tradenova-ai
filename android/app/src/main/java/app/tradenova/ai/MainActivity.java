@@ -14,18 +14,22 @@ import android.view.WindowInsets;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashMap;
+import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 2001;
     private static final String LOCAL_SERVER_URL = "http://127.0.0.1:4700/";
-    private static final String OFFLINE_URL = "file:///android_asset/www/index.html";
+    private static final String ASSET_ORIGIN = "https://tradenova.local/";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -75,14 +79,44 @@ public class MainActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         webView.setWebViewClient(new WebViewClient() {
+            private String mimeFor(String path) {
+                if (path.endsWith(".html")) return "text/html";
+                if (path.endsWith(".js")) return "application/javascript";
+                if (path.endsWith(".css")) return "text/css";
+                if (path.endsWith(".json")) return "application/json";
+                if (path.endsWith(".svg")) return "image/svg+xml";
+                if (path.endsWith(".png")) return "image/png";
+                return "text/plain";
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if ("tradenova.local".equals(uri.getHost())) {
+                    String path = uri.getPath();
+                    if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
+                    String assetPath = "www" + path;
+                    try {
+                        InputStream is = getAssets().open(assetPath);
+                        Map<String, String> headers = new HashMap<>();
+                        headers.put("Access-Control-Allow-Origin", "*");
+                        headers.put("Cache-Control", "no-store");
+                        return new WebResourceResponse(mimeFor(path), "UTF-8", 200, "OK", headers, is);
+                    } catch (Exception ignored) {}
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame()) return false;
                 String u = request.getUrl().toString();
+                if (u.startsWith("http://127.0.0.1") || u.startsWith(ASSET_ORIGIN)) {
+                    return false;
+                }
                 if (u.startsWith("https://") || u.startsWith("http://")) {
-                    if (!u.startsWith("http://127.0.0.1")) {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u)));
-                        return true;
-                    }
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u)));
+                    return true;
                 }
                 return false;
             }
@@ -110,7 +144,7 @@ public class MainActivity extends Activity {
                 alive = (conn.getResponseCode() == 200);
                 conn.disconnect();
             } catch (Exception ignored) {}
-            final String target = alive ? LOCAL_SERVER_URL : OFFLINE_URL;
+            final String target = alive ? LOCAL_SERVER_URL : ASSET_ORIGIN + "index.html";
             new Handler(Looper.getMainLooper()).post(() -> webView.loadUrl(target));
         }).start();
     }
