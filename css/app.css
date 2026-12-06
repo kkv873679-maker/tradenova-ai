@@ -154,6 +154,18 @@ html, body {
 }
 .btn-primary.sm { padding: 6px 11px; font-size: 11px; }
 
+.btn-buy, .btn-sell {
+  color: #fff;
+  border: none;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.btn-buy { background: linear-gradient(135deg, #0ecb81, #0aa568); }
+.btn-sell { background: linear-gradient(135deg, #f6465d, #cf2e44); }
+
 .btn-outline {
   background: var(--card-2);
   color: var(--text);

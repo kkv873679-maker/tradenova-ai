@@ -9,7 +9,7 @@
     body { margin: 0; background: #0b0e14; color: #f0f4fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hidden { display: none !important; }
   </style>
-  <link rel="stylesheet" href="css/app.css?v=1.1.2" />
+  <link rel="stylesheet" href="css/app.css?v=1.1.3" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -18,7 +18,7 @@
       <div class="brand">
         <div class="logo-box" id="logoSlot"></div>
         <div>
-          <strong>TradeNova</strong><span class="badge-pro">AI v1.1.2</span>
+          <strong>TradeNova</strong><span class="badge-pro">AI v1.1.3</span>
         </div>
       </div>
       <div class="top-right">
@@ -45,10 +45,15 @@
               <strong id="hudSymbol">BTCUSDT</strong>
               <span id="hudPrice">--</span>
             </div>
-            <div id="hudPatternPill" class="hud-tag">Multi-Engine</div>
+            <div class="top-right">
+              <button id="btnModePro" class="tf-chip active" style="font-size:10px;">Pro AI</button>
+              <button id="btnModeTv" class="tf-chip" style="font-size:10px;">TradingView</button>
+              <div id="hudPatternPill" class="hud-tag">Multi-Engine</div>
+            </div>
           </div>
           <canvas id="klineCanvas" width="720" height="440"></canvas>
-          <div class="chart-legend">
+          <iframe id="tvWidgetFrame" class="hidden" style="width:100%;height:290px;border:none;border-radius:8px;background:#080b10;" title="TradingView Live Chart"></iframe>
+          <div class="chart-legend" id="proLegend">
             <span class="lg-ema9">EMA9</span>
             <span class="lg-ema21">EMA21</span>
             <span class="lg-sup">Support</span>
@@ -156,37 +161,118 @@
         </div>
       </section>
 
-      <!-- TAB 4: PAPER TRADE PRACTICE -->
+      <!-- TAB 4: $1M DEMO & DELTA EXCHANGE TRADE EXECUTION -->
       <section id="tabPaper" class="tab-pane hidden">
         <div class="card portfolio-card">
           <div>
-            <small>Virtual Paper Balance</small>
-            <h2 id="paperBalance">$10,000.00</h2>
+            <small>$1,000,000 Virtual Demo Balance</small>
+            <h2 id="paperBalance">$1,000,000.00</h2>
           </div>
-          <button id="btnResetPaper" class="btn-outline sm">Reset $10k</button>
+          <button id="btnResetPaper" class="btn-outline sm">Reset $1M</button>
         </div>
+
+        <div class="card" id="tradeTicketCard">
+          <div class="card-head">
+            <strong>In-App Order Execution</strong>
+            <small id="tradeModeBadge">$1M Demo Mode</small>
+          </div>
+          <div class="form-row" style="margin-bottom:8px;">
+            <select id="trAccountMode">
+              <option value="demo">🎮 Demo Account ($1,000,000 Virtual)</option>
+              <option value="delta">⚡ Delta Exchange Live (Real API)</option>
+            </select>
+            <select id="trSymbol">
+              <option value="BTCUSD">BTCUSD</option>
+              <option value="ETHUSD">ETHUSD</option>
+              <option value="SOLUSD">SOLUSD</option>
+              <option value="BTCUSDT">BTCUSDT</option>
+              <option value="NIFTY50">NIFTY50 (Demo)</option>
+            </select>
+          </div>
+          <div class="calc-grid">
+            <label>Order Type
+              <select id="trOrderType">
+                <option value="market_order">Market Order (Instant)</option>
+                <option value="limit_order">Limit Order</option>
+              </select>
+            </label>
+            <label>Size (Demo $ / Delta Contracts)
+              <input id="trSize" type="number" value="2500" min="1" step="any" />
+            </label>
+            <label>Entry / Limit Price
+              <input id="trEntry" type="number" step="any" placeholder="Auto Live Price" />
+            </label>
+            <label>Stop-Loss / Target (1:2)
+              <input id="trSl" type="number" step="any" placeholder="Auto SL" />
+            </label>
+          </div>
+          <div class="form-row" style="margin-top:10px;">
+            <button id="btnPlaceBuy" class="btn-buy" style="flex:1;">🟢 BUY / LONG ↗</button>
+            <button id="btnPlaceSell" class="btn-sell" style="flex:1;">🔴 SELL / SHORT ↘</button>
+          </div>
+          <div id="deltaConfirmBox" class="advice-banner hidden" style="border-left-color:#f6465d;background:rgba(246,70,93,0.14);margin-top:10px;">
+            <strong id="deltaConfirmText" style="display:block;margin-bottom:6px;"></strong>
+            <div class="form-row">
+              <button id="btnConfirmDeltaOrder" class="btn-primary sm" style="flex:1;">Confirm Live Delta Order</button>
+              <button id="btnCancelDeltaOrder" class="btn-outline sm">Cancel</button>
+            </div>
+          </div>
+          <div id="deltaLiveBox" class="muted-txt" style="margin-top:8px;">Delta Live Balance: Connect tab mein key add karein ya "Sync Balance" dabaein.</div>
+        </div>
+
         <div id="paperStatsRow" class="metrics-grid"></div>
         <div id="paperTradesList" class="trades-list"></div>
       </section>
 
-      <!-- TAB 5: CONNECT & GEMINI KEY SETTINGS -->
+      <!-- TAB 5: CONNECT DELTA EXCHANGE & MULTI-AI HUB -->
       <section id="tabSettings" class="tab-pane hidden">
         <div class="card">
           <div class="card-head">
-            <strong>Official Gemini AI Engine Key</strong>
-            <small>Vision Screenshot + Pro Mentor</small>
+            <strong>⚡ Delta Exchange API Connector</strong>
+            <small>India • Global • Testnet</small>
           </div>
           <p class="muted-txt">
-            Apni Google AI Studio <code>GEMINI_API_KEY</code> dalne par <b>Chart Screenshot Vision</b> aur <b>AI Trading Coach</b> poori market chart labels padh kar deep breakdown dete hain. Bina key ke bhi 6-Engine Technical Confluence + Offline Vision free chalta hai!
+            Apni Delta Exchange API Key aur Secret daalein — yeh sirf aapke <b>local phone (`data/settings.json`)</b> mein save hoti hai. Security ke liye <b>Withdraw OFF</b> rakhein.
           </p>
-          <input id="inpGeminiKey" type="password" class="txt-input" placeholder="Paste Gemini API Key (AIza...)" />
+          <select id="inpDeltaEnv" style="margin-bottom:8px;">
+            <option value="india">Delta Exchange India (api.india.delta.exchange)</option>
+            <option value="testnet">Delta Testnet (Demo API Trading)</option>
+            <option value="global">Delta Exchange Global (api.delta.exchange)</option>
+          </select>
+          <input id="inpDeltaKey" type="text" class="txt-input" placeholder="Paste Delta API Key" style="margin-bottom:6px;" />
+          <input id="inpDeltaSecret" type="password" class="txt-input" placeholder="Paste Delta API Secret" />
+          <div class="form-row" style="margin-top:8px;">
+            <button id="btnSaveDelta" class="btn-primary" style="flex:1;">Save &amp; Sync Delta</button>
+            <button id="btnTestDelta" class="btn-outline">Sync Balance</button>
+          </div>
+          <div id="deltaStatusMsg" class="muted-txt" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <strong>Multi-AI Engine Hub (All-in-One)</strong>
+            <small>Gemini • ChatGPT • Claude • Pixel AI</small>
+          </div>
+          <p class="muted-txt">
+            Yahan apna preferred AI engine chunein. Bina key ke <b>Pixel-Candle AI v2</b> + <b>TradingView Chart</b> free chalta hai.
+          </p>
+          <select id="inpAiProvider" style="margin-bottom:8px;">
+            <option value="auto">Auto Best Key -> Pixel AI Fallback</option>
+            <option value="gemini">Google Gemini (3.8 Flash Vision)</option>
+            <option value="openai">OpenAI ChatGPT (GPT-4o-mini Vision)</option>
+            <option value="claude">Anthropic Claude (Sonnet Vision)</option>
+            <option value="offline">Pixel-Candle AI v2 (100% Free Keyless)</option>
+          </select>
+          <input id="inpGeminiKey" type="password" class="txt-input" placeholder="Google Gemini Key (AIza...)" style="margin-bottom:6px;" />
+          <input id="inpOpenaiKey" type="password" class="txt-input" placeholder="OpenAI ChatGPT Key (sk-... Optional)" style="margin-bottom:6px;" />
+          <input id="inpClaudeKey" type="password" class="txt-input" placeholder="Anthropic Claude Key (sk-ant-... Optional)" />
           <div class="form-row" style="margin-top:8px;">
             <select id="inpLang">
               <option value="Hinglish">Hinglish (Hindi + English)</option>
               <option value="English">English</option>
             </select>
-            <button id="btnSaveKey" class="btn-primary">Save Key</button>
-            <button id="btnTestKey" class="btn-outline">Test</button>
+            <button id="btnSaveKey" class="btn-primary">Save AI</button>
+            <button id="btnTestKey" class="btn-outline">Test Gemini</button>
           </div>
           <div id="keyStatusMsg" class="muted-txt" style="margin-top:6px;"></div>
           <a class="broker-btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="display:block;margin-top:10px;border-color:#2962ff;color:#6ea8fe;">🔑 Get Free Gemini API Key (Google AI Studio)</a>
@@ -198,10 +284,10 @@
             <small>1-Tap Open + Signal Export</small>
           </div>
           <div class="broker-grid">
+            <a class="broker-btn" href="https://www.delta.exchange/" target="_blank" rel="noopener">Delta Exchange</a>
             <a class="broker-btn" href="https://www.tradingview.com/chart/" target="_blank" rel="noopener">TradingView Chart</a>
             <a class="broker-btn" href="https://www.binance.com/en/trade/BTC_USDT" target="_blank" rel="noopener">Binance Spot</a>
             <a class="broker-btn" href="https://kite.zerodha.com/" target="_blank" rel="noopener">Zerodha Kite</a>
-            <a class="broker-btn" href="https://groww.in/stocks" target="_blank" rel="noopener">Groww Stocks</a>
           </div>
           <button id="btnCopySignalJson" class="btn-outline" style="width:100%;margin-top:10px;">📋 Copy Active Setup as Webhook JSON</button>
         </div>
@@ -209,7 +295,7 @@
         <div class="card">
           <small style="color:#f0b90b;font-weight:700;">⚠️ Honest Risk Notice</small>
           <p class="muted-txt" style="margin:6px 0 0;">
-            Koi bhi AI 100% guaranteed profit nahi de sakta. Pehle <b>Paper Trade</b> tab par practice karein aur real market mein hamesha Stop-Loss use karein.
+            Koi bhi AI 100% guaranteed profit nahi de sakta. Pehle <b>$1M Demo Account</b> par practice karein aur live Delta orders mein hamesha Stop-Loss use karein.
           </p>
         </div>
       </section>
@@ -220,13 +306,13 @@
       <button class="nav-btn active" data-tab="tabScanner"><span class="ico-slot" data-icon="chart"></span><b>Scanner</b></button>
       <button class="nav-btn" data-tab="tabVision"><span class="ico-slot" data-icon="vision"></span><b>Chart AI</b></button>
       <button class="nav-btn" data-tab="tabMentor"><span class="ico-slot" data-icon="mentor"></span><b>AI Coach</b></button>
-      <button class="nav-btn" data-tab="tabPaper"><span class="ico-slot" data-icon="wallet"></span><b>Paper</b></button>
+      <button class="nav-btn" data-tab="tabPaper"><span class="ico-slot" data-icon="wallet"></span><b>Trade $1M</b></button>
       <button class="nav-btn" data-tab="tabSettings"><span class="ico-slot" data-icon="settings"></span><b>Connect</b></button>
     </nav>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="js/app.js?v=1.1.2"></script>
+  <script type="module" src="js/app.js?v=1.1.3"></script>
 </body>
 </html>
