@@ -121,10 +121,14 @@ function syncHeaderPortfolioStrip() {
     const pct = tr.direction === 'SHORT' ? (tr.entry - px) / tr.entry : (px - tr.entry) / tr.entry;
     openPnl += Number(tr.sizeUsd || 1000) * pct;
   });
-  const balFmt = `$${Number(state.balance || 1000000).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  const balNum = Number(state.balance ?? 1000000);
+  const balFmt = `$${balNum.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
   const pnlTxt = `${openPnl >= 0 ? '+' : ''}$${openPnl.toFixed(2)}`;
   const pnlCol = openPnl >= 0 ? '#0ecb81' : '#f6465d';
-  if (els.topDemoBal) els.topDemoBal.textContent = balFmt;
+  if (els.topDemoBal) {
+    els.topDemoBal.textContent = balFmt;
+    els.topDemoBal.style.color = balNum > 0 ? '#0ecb81' : '#f6465d';
+  }
   if (els.topTradeCnt) els.topTradeCnt.textContent = `${trades.length} (${open.length} Open)`;
   if (els.topLivePnl) { els.topLivePnl.textContent = pnlTxt; els.topLivePnl.style.color = pnlCol; }
   if (els.tradeCountBadge) els.tradeCountBadge.textContent = `${trades.length} (${open.length} Open)`;
@@ -426,17 +430,23 @@ document.getElementById('btnModeTv').onclick = () => {
 };
 
 async function quickScannerDemoTrade(direction, a) {
-  await journalAction({
-    action: 'open',
-    symbol: state.symbol,
-    direction,
-    entry: a.tradeSetup.entry,
-    stopLoss: direction === 'LONG' ? a.tradeSetup.stopLoss : Number((a.price * 1.015).toFixed(2)),
-    takeProfit: direction === 'LONG' ? a.tradeSetup.takeProfit1 : Number((a.price * 0.975).toFixed(2)),
-    sizeUsd: 1000,
-  });
-  showToast(`$1,000 ${direction} opened on ${state.symbol}!`);
-  await renderPaperTab();
+  try {
+    const curBal = Number(state.balance ?? 0);
+    const sz = curBal > 0 ? Math.min(1000, curBal) : 1000;
+    await journalAction({
+      action: 'open',
+      symbol: state.symbol,
+      direction,
+      entry: a.tradeSetup.entry,
+      stopLoss: direction === 'LONG' ? a.tradeSetup.stopLoss : Number((a.price * 1.015).toFixed(2)),
+      takeProfit: direction === 'LONG' ? a.tradeSetup.takeProfit1 : Number((a.price * 0.975).toFixed(2)),
+      sizeUsd: sz,
+    });
+    showToast(`$${sz.toLocaleString('en-US')} ${direction} opened on ${state.symbol}!`);
+    await renderPaperTab();
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 // TAB 4: $1M DEMO TRADING & DELTA EXCHANGE EXECUTION
@@ -485,9 +495,13 @@ async function renderPaperTab() {
       clsBtn.className = 'btn-primary sm';
       clsBtn.textContent = 'Close @ Live';
       clsBtn.onclick = async () => {
-        await journalAction({ action: 'close', id: tr.id, exitPrice: livePx });
-        showToast('Demo trade closed!');
-        renderPaperTab();
+        try {
+          await journalAction({ action: 'close', id: tr.id, exitPrice: livePx });
+          showToast('Demo trade closed!');
+          renderPaperTab();
+        } catch (err) {
+          showToast(err.message);
+        }
       };
       row.appendChild(clsBtn);
     } else {
@@ -510,7 +524,10 @@ document.getElementById('trSymbol').onchange = (e) => {
   runMarketScan();
 };
 document.querySelectorAll('#trQuickSizes .q-chip').forEach((btn) => {
-  btn.onclick = () => { document.getElementById('trSize').value = btn.dataset.sz; };
+  btn.onclick = () => {
+    const val = btn.dataset.sz === 'MAX' ? Math.max(0, Number(state.balance ?? 0)) : btn.dataset.sz;
+    document.getElementById('trSize').value = val;
+  };
 });
 
 document.getElementById('trAccountMode').onchange = (e) => {
@@ -523,24 +540,28 @@ async function submitInAppOrder(side) {
   const mode = document.getElementById('trAccountMode').value;
   const symbol = document.getElementById('trSymbol').value;
   const orderType = document.getElementById('trOrderType').value;
-  const size = Math.max(1, Number(document.getElementById('trSize').value || 1000));
+  const size = Number(document.getElementById('trSize').value || 0);
   const entry = Number(document.getElementById('trEntry').value || state.analysis?.price || 94000);
   const sl = Number(document.getElementById('trSl').value || (side === 'buy' ? entry * 0.985 : entry * 1.015));
   const dist = Math.max(entry * 0.005, Math.abs(entry - sl));
   const tp = Number((side === 'buy' ? entry + dist * 2 : entry - dist * 2).toFixed(2));
 
   if (mode === 'demo') {
-    await journalAction({
-      action: 'open',
-      symbol,
-      direction: side === 'buy' ? 'LONG' : 'SHORT',
-      entry,
-      stopLoss: sl,
-      takeProfit: tp,
-      sizeUsd: size,
-    });
-    showToast(`$1M Demo ${side.toUpperCase()} executed!`);
-    renderPaperTab();
+    try {
+      const res = await journalAction({
+        action: 'open',
+        symbol,
+        direction: side === 'buy' ? 'LONG' : 'SHORT',
+        entry,
+        stopLoss: sl,
+        takeProfit: tp,
+        sizeUsd: size,
+      });
+      showToast(`Demo ${side.toUpperCase()} ($${size.toLocaleString('en-US')}) open! Bacha Paisa: $${Number(res.balance ?? 0).toLocaleString('en-US')}`);
+      renderPaperTab();
+    } catch (err) {
+      showToast(err.message);
+    }
     return;
   }
 
@@ -590,7 +611,7 @@ async function closeAllOpenDemoTrades() {
   try {
     const prices = {};
     open.forEach((tr) => { prices[tr.symbol] = getLivePriceForTrade(tr); });
-    const prevBal = Number(state.balance || 1000000);
+    const prevBal = Number(state.balance ?? 1000000);
     const res = await journalAction({ action: 'close_all', prices });
     const diff = Number((Number(res.balance ?? prevBal) - prevBal).toFixed(2));
     showToast(`${res.closedCount || open.length} trades ek saath close! P&L: ${diff >= 0 ? '+' : ''}$${diff}`);
@@ -601,6 +622,16 @@ async function closeAllOpenDemoTrades() {
 }
 document.getElementById('btnScanCloseAll').onclick = closeAllOpenDemoTrades;
 document.getElementById('btnCloseAllTrades').onclick = closeAllOpenDemoTrades;
+
+document.getElementById('btnResetZero').onclick = async () => {
+  try {
+    await journalAction({ action: 'reset_zero' });
+    showToast('Demo balance $0 kar diya gaya!');
+    renderPaperTab();
+  } catch (err) {
+    showToast(`Reset $0 failed: ${err.message}`);
+  }
+};
 
 document.getElementById('btnResetPaper').onclick = async () => {
   try {

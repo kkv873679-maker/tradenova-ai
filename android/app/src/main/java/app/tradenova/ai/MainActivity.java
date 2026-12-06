@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(9000);
                 conn.setReadTimeout(9000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "TradeNova-Android/1.1.9");
+                conn.setRequestProperty("User-Agent", "TradeNova-Android/1.1.10");
                 if (apiKey != null && !apiKey.isEmpty()) {
                     conn.setRequestProperty("api-key", apiKey);
                     conn.setRequestProperty("signature", signature);

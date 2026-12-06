@@ -32,9 +32,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.9');
+  assert.equal(data.version, '1.1.10');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.9`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.10`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -126,12 +126,24 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   const jData = await openRes.json();
   assert.equal(openRes.status, 200);
   assert.ok(jData.trades.length >= 1);
+  assert.equal(jData.balance, 999000);
 
   await fetch(`${baseUrl}/api/journal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'open', symbol: 'ETHUSDT', direction: 'SHORT', entry: 3500, stopLoss: 3600, takeProfit: 3300, sizeUsd: 1000 }),
+    body: JSON.stringify({ action: 'open', symbol: 'ETHUSDT', direction: 'SHORT', entry: 3500, stopLoss: 3600, takeProfit: 3300, sizeUsd: 999000 }),
   });
+  const afterAllIn = await (await fetch(`${baseUrl}/api/journal`)).json();
+  assert.equal(afterAllIn.balance, 0);
+
+  // Opening a trade when balance is 0 must reject with HTTP 400
+  const zeroBlocked = await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'open', symbol: 'BTCUSDT', direction: 'LONG', entry: 90000, sizeUsd: 100 }),
+  });
+  assert.equal(zeroBlocked.status, 400);
+
   const closeAllRes = await fetch(`${baseUrl}/api/journal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -141,6 +153,26 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   assert.equal(closeAllRes.status, 200);
   assert.equal(closeAllData.closedCount, 2);
   assert.equal(closeAllData.trades.filter((t) => t.status === 'OPEN').length, 0);
+  assert.ok(closeAllData.balance > 1000000);
+
+  // Excessive size > balance must reject with HTTP 400
+  const overBal = await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'open', symbol: 'BTCUSDT', direction: 'LONG', entry: 90000, sizeUsd: 1e35 }),
+  });
+  assert.equal(overBal.status, 400);
+
+  // Direct Reset $0 clears trades and sets balance to 0
+  const resetZeroRes = await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'reset_zero' }),
+  });
+  const resetZeroData = await resetZeroRes.json();
+  assert.equal(resetZeroRes.status, 200);
+  assert.equal(resetZeroData.balance, 0);
+  assert.equal(resetZeroData.trades.length, 0);
 
   const resetRes = await fetch(`${baseUrl}/api/journal`, {
     method: 'POST',

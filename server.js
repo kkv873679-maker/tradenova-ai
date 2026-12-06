@@ -14,6 +14,7 @@ const {
   saveSettings,
 } = require('./src/config');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('./src/indicators');
+const { DEMO_START_BALANCE, applyJournalAction } = require('./src/journal');
 const {
   cancelAllDeltaOrders,
   fetchDeltaCandles,
@@ -146,8 +147,6 @@ async function fetchLiveKlines(symbol = 'BTCUSDT', interval = '15m', limit = 120
   };
 }
 
-const DEMO_START_BALANCE = 1000000;
-
 function readJournal() {
   try {
     if (fs.existsSync(JOURNAL_PATH)) {
@@ -187,7 +186,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.9',
+      version: '1.1.10',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),
@@ -412,57 +411,15 @@ async function handleApi(req, res, pathname, urlObj) {
   }
 
   if (pathname === '/api/journal' && req.method === 'POST') {
-    const body = await readJsonBody(req);
-    const j = readJournal();
-    const closeTradeObj = (tr, exitPriceRaw) => {
-      const exitPrice = Number(exitPriceRaw || tr.entry);
-      const pct = tr.direction === 'SHORT' ? (tr.entry - exitPrice) / tr.entry : (exitPrice - tr.entry) / tr.entry;
-      tr.pnl = Number((tr.sizeUsd * pct).toFixed(2));
-      tr.exitPrice = exitPrice;
-      tr.status = 'CLOSED';
-      tr.closedAt = new Date().toISOString();
-      j.balance = Number((j.balance + tr.pnl).toFixed(2));
-      return tr.pnl;
-    };
-    let closedCount = 0;
-    if (body.action === 'open') {
-      const trade = {
-        id: `tr_${Date.now().toString(36)}`,
-        symbol: body.symbol,
-        direction: body.direction || 'LONG',
-        entry: Number(body.entry),
-        stopLoss: Number(body.stopLoss),
-        takeProfit: Number(body.takeProfit),
-        sizeUsd: Number(body.sizeUsd || 500),
-        status: 'OPEN',
-        pnl: 0,
-        createdAt: new Date().toISOString(),
-      };
-      j.trades.unshift(trade);
-      writeJournal(j);
-    } else if (body.action === 'close') {
-      const tr = j.trades.find((x) => x.id === body.id && x.status === 'OPEN');
-      if (tr) {
-        closeTradeObj(tr, body.exitPrice);
-        closedCount = 1;
-        writeJournal(j);
-      }
-    } else if (body.action === 'close_all') {
-      const priceMap = body.prices && typeof body.prices === 'object' ? body.prices : {};
-      j.trades.forEach((tr) => {
-        if (tr.status === 'OPEN') {
-          const px = priceMap[tr.symbol] || body.exitPrice || tr.entry;
-          closeTradeObj(tr, px);
-          closedCount++;
-        }
-      });
-      if (closedCount > 0) writeJournal(j);
-    } else if (body.action === 'reset') {
-      j.balance = DEMO_START_BALANCE;
-      j.trades = [];
-      writeJournal(j);
+    try {
+      const body = await readJsonBody(req);
+      const j = readJournal();
+      const { closedCount } = applyJournalAction(j, body, DEMO_START_BALANCE);
+      if (body.action !== 'close_all' || closedCount > 0) writeJournal(j);
+      return sendJson(res, 200, { ok: true, closedCount, ...j });
+    } catch (err) {
+      return sendJson(res, Number(err?.statusCode) || 400, { ok: false, error: err?.message || 'Journal update failed' });
     }
-    return sendJson(res, 200, { ok: true, closedCount, ...j });
   }
 
   return sendJson(res, 404, { error: `Unknown endpoint: ${pathname}` });
