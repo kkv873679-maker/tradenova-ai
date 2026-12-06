@@ -175,7 +175,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.6',
+      version: '1.1.7',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),

@@ -16,6 +16,7 @@ import {
   setLocalDeltaCreds,
   setLocalGeminiKey,
   setLocalProviders,
+  testActiveAiKey,
   testGeminiKey,
 } from './browserAi.js';
 import { svgIcon } from './icons.js';
@@ -454,14 +455,18 @@ async function renderPaperTab() {
   state.allTrades.forEach((tr) => {
     const row = document.createElement('div');
     row.className = 'trade-row';
+    const isBuy = tr.direction !== 'SHORT';
+    row.style.borderLeft = `3px solid ${isBuy ? '#0ecb81' : '#f6465d'}`;
     const livePx = getLivePriceForTrade(tr);
-    const livePct = tr.direction === 'SHORT' ? (tr.entry - livePx) / tr.entry : (livePx - tr.entry) / tr.entry;
+    const livePct = isBuy ? (livePx - tr.entry) / tr.entry : (tr.entry - livePx) / tr.entry;
     const liveUsdPnl = Number(((tr.sizeUsd || 1000) * livePct).toFixed(2));
+    const timeTxt = tr.createdAt ? new Date(tr.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
     row.innerHTML = `
-      <div>
-        <strong>${tr.symbol} • ${tr.direction} ($${tr.sizeUsd})</strong>
-        <div class="muted-txt">Entry ${tr.entry} | Live ${livePx} | SL ${tr.stopLoss}</div>
-        ${tr.status === 'OPEN' ? `<div style="font-size:11px;font-weight:700;color:${liveUsdPnl >= 0 ? '#0ecb81' : '#f6465d'};">Live P&L: ${liveUsdPnl >= 0 ? '+' : ''}$${liveUsdPnl}</div>` : ''}
+      <div style="flex:1;">
+        <strong>${isBuy ? '🟢 BUY' : '🔴 SELL'} ${tr.symbol} • $${tr.sizeUsd} <small style="color:#8a97ad;">(${tr.status}${timeTxt ? ' ' + timeTxt : ''})</small></strong>
+        <div class="muted-txt">Entry: <b>${tr.entry}</b> | Live: <b>${livePx}</b></div>
+        <div class="muted-txt">SL: ${tr.stopLoss} | Target: ${tr.takeProfit}</div>
+        ${tr.status === 'OPEN' ? `<div style="font-size:12px;font-weight:800;margin-top:2px;color:${liveUsdPnl >= 0 ? '#0ecb81' : '#f6465d'};">Live P&L: ${liveUsdPnl >= 0 ? '+' : ''}$${liveUsdPnl}</div>` : ''}
       </div>
     `;
     if (tr.status === 'OPEN') {
@@ -632,13 +637,20 @@ document.getElementById('btnSaveKey').onclick = async () => {
 
 document.getElementById('btnTestKey').onclick = async () => {
   const msg = document.getElementById('keyStatusMsg');
-  msg.textContent = 'Testing Gemini API Key...';
+  const prov = document.getElementById('inpAiProvider').value;
+  msg.style.color = '#8a97ad';
+  msg.textContent = `Testing ${prov.toUpperCase()} AI Connection...`;
   try {
-    const val = document.getElementById('inpGeminiKey').value.trim();
-    if (val) setLocalGeminiKey(val);
-    const res = await testGeminiKey(val);
+    const geminiApiKey = document.getElementById('inpGeminiKey').value.trim();
+    const openaiApiKey = document.getElementById('inpOpenaiKey').value.trim();
+    const claudeApiKey = document.getElementById('inpClaudeKey').value.trim();
+    if (geminiApiKey) setLocalGeminiKey(geminiApiKey);
+    setLocalProviders({ aiProvider: prov, ...(openaiApiKey ? { openaiApiKey } : {}), ...(claudeApiKey ? { claudeApiKey } : {}) });
+    const res = await testActiveAiKey(prov, { geminiApiKey, openaiApiKey, claudeApiKey });
     msg.textContent = `Connected! ${res.model} replied: ${res.reply}`;
     msg.style.color = '#0ecb81';
+    els.aiBadge.textContent = `${prov === 'auto' ? res.model.split('-')[0].toUpperCase() : prov.toUpperCase()} AI`;
+    els.aiBadge.className = 'pill live';
   } catch (err) {
     msg.textContent = err.message;
     msg.style.color = '#f6465d';
@@ -672,13 +684,19 @@ async function init() {
     el.innerHTML = svgIcon(el.dataset.icon, 19);
   });
 
-  // Instant 0ms candlestick render before async live network fetch
-  const bootCandles = generatePracticeCandlesClient(state.symbol, state.interval, 90);
-  state.candles = bootCandles;
-  state.analysis = analyzeCandlesClient(bootCandles, state.symbol, state.interval);
   renderMarketControls();
-  drawBothCharts();
-  renderSignalVerdict(state.analysis);
+  // Instant 0ms candlestick render before async live network fetch
+  try {
+    const bootCandles = generatePracticeCandlesClient(state.symbol, state.interval, 90);
+    state.candles = bootCandles;
+    state.analysis = analyzeCandlesClient(bootCandles, state.symbol, state.interval);
+    els.hudSymbol.textContent = `${state.symbol} • ${state.interval}`;
+    els.hudPrice.textContent = String(state.analysis.price);
+    drawBothCharts();
+    renderSignalVerdict(state.analysis);
+  } catch (e) {
+    showToast(`Init chart note: ${e.message}`);
+  }
 
   const h = await checkServerHealth();
   if (h.aiProvider) state.aiProvider = h.aiProvider;

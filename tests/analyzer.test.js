@@ -26,11 +26,18 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.6');
+  assert.equal(data.version, '1.1.7');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.6`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.7`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
+
+  // Browser engine.js runtime check (catches any ReferenceError in public/js/engine.js)
+  const engSrc = require('node:fs').readFileSync(path.join(__dirname, '../public/js/engine.js'), 'utf8').replace(/^export\s+/gm, '') + '\nmodule.exports = { analyzeCandlesClient, generatePracticeCandlesClient };';
+  const engMod = { exports: {} };
+  new Function('module', 'exports', engSrc)(engMod, engMod.exports);
+  const clRes = engMod.exports.analyzeCandlesClient(engMod.exports.generatePracticeCandlesClient('BTCUSDT', '15m', 90), 'BTCUSDT', '15m');
+  assert.ok(clRes.price > 0 && ['BULLISH', 'BEARISH', 'NEUTRAL'].includes(clRes.smc.bias));
 
   // Delta Exchange signature parity across Node Crypto and WebCrypto SubtleCrypto
   assert.equal(normalizeDeltaSymbol('BTCUSDT'), 'BTCUSD');
