@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0e14" />
+  <title>TradeNova AI — Chart Analyzer &amp; Smart Confluence</title>
+  <style>
+    body { margin: 0; background: #0b0e14; color: #f0f4fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .hidden { display: none !important; }
+  </style>
+  <link rel="stylesheet" href="css/app.css?v=1.0" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-box" id="logoSlot"></div>
+        <div>
+          <strong>TradeNova</strong><span class="badge-pro">AI</span>
+        </div>
+      </div>
+      <div class="top-right">
+        <span id="feedBadge" class="pill live">LIVE</span>
+        <span id="aiBadge" class="pill muted">Keyless AI</span>
+      </div>
+    </header>
+
+    <!-- Scrollable Main Content -->
+    <main class="main-scroll">
+      <!-- TAB 1: LIVE SCANNER -->
+      <section id="tabScanner" class="tab-pane">
+        <div class="controls-card">
+          <div class="sym-row" id="symbolStrip"></div>
+          <div class="tf-row">
+            <div class="tf-pills" id="tfStrip"></div>
+            <button id="btnRunScan" class="btn-primary sm">⚡ Scan AI</button>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-hud">
+            <div>
+              <strong id="hudSymbol">BTCUSDT</strong>
+              <span id="hudPrice">--</span>
+            </div>
+            <div id="hudPatternPill" class="hud-tag">Multi-Engine</div>
+          </div>
+          <canvas id="klineCanvas" width="720" height="440"></canvas>
+          <div class="chart-legend">
+            <span class="lg-ema9">EMA9</span>
+            <span class="lg-ema21">EMA21</span>
+            <span class="lg-sup">Support</span>
+            <span class="lg-res">Resistance</span>
+          </div>
+        </div>
+
+        <div id="scanResultCard" class="signal-card"></div>
+
+        <div class="metrics-grid" id="metricsGrid"></div>
+      </section>
+
+      <!-- TAB 2: CHART SCREENSHOT AI VISION -->
+      <section id="tabVision" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <strong>Chart Screenshot AI Analyzer</strong>
+            <small>TradingView • Groww • Zerodha • Binance</small>
+          </div>
+          <div class="vision-form">
+            <label class="upload-drop" id="uploadDropLabel">
+              <div class="up-ico" id="uploadIcoSlot"></div>
+              <strong>Upload Chart Screenshot</strong>
+              <span>Tap to select chart photo from gallery</span>
+              <input id="chartFileInput" type="file" accept="image/*" hidden />
+            </label>
+            <div class="form-row">
+              <select id="visionStyle">
+                <option value="Intraday">Intraday (5m / 15m)</option>
+                <option value="Scalping">Scalping (1m / 3m)</option>
+                <option value="Swing">Swing (1h / 4h / 1D)</option>
+              </select>
+              <button id="btnAnalyzeShot" class="btn-primary">Analyze Chart</button>
+            </div>
+            <input id="visionNote" class="txt-input" placeholder="Optional note: e.g. Nifty call/put setup? Breakout real?" />
+          </div>
+        </div>
+
+        <div id="visionPreviewCard" class="card hidden">
+          <canvas id="visionCanvas" width="720" height="480"></canvas>
+        </div>
+
+        <div id="visionResultBox"></div>
+      </section>
+
+      <!-- TAB 3: AI MENTOR & RISK CALCULATOR -->
+      <section id="tabMentor" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <strong>Beginner Risk &amp; Quantity Calculator</strong>
+            <small>Rule: Risk Max 1%-2% per trade</small>
+          </div>
+          <div class="calc-grid">
+            <label>Capital (₹ / $)
+              <input id="calcCap" type="number" value="10000" />
+            </label>
+            <label>Risk % per Trade
+              <input id="calcRisk" type="number" value="1.5" step="0.5" />
+            </label>
+            <label>Entry Price
+              <input id="calcEntry" type="number" value="100" step="any" />
+            </label>
+            <label>Stop-Loss Price
+              <input id="calcSl" type="number" value="95" step="any" />
+            </label>
+          </div>
+          <div id="calcOutput" class="calc-out"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <strong>AI Trading Coach (Hinglish)</strong>
+            <small>Ask anything step-by-step</small>
+          </div>
+          <div class="quick-qs" id="quickQRow">
+            <button class="q-chip">Stop-Loss kahan lagayein?</button>
+            <button class="q-chip">Fake breakout kaise pakdein?</button>
+            <button class="q-chip">Best candlestick patterns?</button>
+            <button class="q-chip">Active chart par trade lu ya wait karu?</button>
+          </div>
+          <div id="mentorThread" class="mentor-thread"></div>
+          <div class="mentor-input-row">
+            <input id="mentorInput" class="txt-input" placeholder="Apna trading sawaal poochein..." />
+            <button id="btnSendMentor" class="btn-primary sm">Send</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: PAPER TRADE PRACTICE -->
+      <section id="tabPaper" class="tab-pane hidden">
+        <div class="card portfolio-card">
+          <div>
+            <small>Virtual Paper Balance</small>
+            <h2 id="paperBalance">$10,000.00</h2>
+          </div>
+          <button id="btnResetPaper" class="btn-outline sm">Reset $10k</button>
+        </div>
+        <div id="paperStatsRow" class="metrics-grid"></div>
+        <div id="paperTradesList" class="trades-list"></div>
+      </section>
+
+      <!-- TAB 5: CONNECT & GEMINI KEY SETTINGS -->
+      <section id="tabSettings" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <strong>Official Gemini AI Engine Key</strong>
+            <small>Vision Screenshot + Pro Mentor</small>
+          </div>
+          <p class="muted-txt">
+            Apni Google AI Studio <code>GEMINI_API_KEY</code> dalne par <b>Chart Screenshot Vision</b> aur <b>AI Trading Coach</b> poori market chart labels padh kar deep breakdown dete hain. Bina key ke bhi 6-Engine Technical Confluence + Offline Vision free chalta hai!
+          </p>
+          <input id="inpGeminiKey" type="password" class="txt-input" placeholder="Paste Gemini API Key (AIza...)" />
+          <div class="form-row" style="margin-top:8px;">
+            <select id="inpLang">
+              <option value="Hinglish">Hinglish (Hindi + English)</option>
+              <option value="English">English</option>
+            </select>
+            <button id="btnSaveKey" class="btn-primary">Save Key</button>
+            <button id="btnTestKey" class="btn-outline">Test</button>
+          </div>
+          <div id="keyStatusMsg" class="muted-txt" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <strong>Direct Broker &amp; Chart Connectors</strong>
+            <small>1-Tap Open + Signal Export</small>
+          </div>
+          <div class="broker-grid">
+            <a class="broker-btn" href="https://www.tradingview.com/chart/" target="_blank" rel="noopener">TradingView Chart</a>
+            <a class="broker-btn" href="https://www.binance.com/en/trade/BTC_USDT" target="_blank" rel="noopener">Binance Spot</a>
+            <a class="broker-btn" href="https://kite.zerodha.com/" target="_blank" rel="noopener">Zerodha Kite</a>
+            <a class="broker-btn" href="https://groww.in/stocks" target="_blank" rel="noopener">Groww Stocks</a>
+          </div>
+          <button id="btnCopySignalJson" class="btn-outline" style="width:100%;margin-top:10px;">📋 Copy Active Setup as Webhook JSON</button>
+        </div>
+
+        <div class="card">
+          <small style="color:#f0b90b;font-weight:700;">⚠️ Honest Risk Notice</small>
+          <p class="muted-txt" style="margin:6px 0 0;">
+            Koi bhi AI 100% guaranteed profit nahi de sakta. Pehle <b>Paper Trade</b> tab par practice karein aur real market mein hamesha Stop-Loss use karein.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="bottom-nav" id="bottomNav">
+      <button class="nav-btn active" data-tab="tabScanner"><span class="ico-slot" data-icon="chart"></span><b>Scanner</b></button>
+      <button class="nav-btn" data-tab="tabVision"><span class="ico-slot" data-icon="vision"></span><b>Chart AI</b></button>
+      <button class="nav-btn" data-tab="tabMentor"><span class="ico-slot" data-icon="mentor"></span><b>AI Coach</b></button>
+      <button class="nav-btn" data-tab="tabPaper"><span class="ico-slot" data-icon="wallet"></span><b>Paper</b></button>
+      <button class="nav-btn" data-tab="tabSettings"><span class="ico-slot" data-icon="settings"></span><b>Connect</b></button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="js/app.js?v=1.0"></script>
+</body>
+</html>

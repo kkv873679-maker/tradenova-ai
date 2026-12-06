@@ -1,0 +1,79 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+const test = require('node:test');
+
+const { startServer } = require('../server');
+const { analyzeCandlesConfluence, generatePracticeCandles } = require('../src/indicators');
+
+let server;
+let baseUrl;
+
+test.before(async () => {
+  server = await startServer(0);
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+test.after(async () => {
+  if (server) await new Promise((r) => server.close(r));
+});
+
+test('health, CSS no-store header, and confluence indicator math work cleanly', async () => {
+  const res = await fetch(`${baseUrl}/api/health`);
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.app, 'TradeNova AI');
+
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.0`);
+  assert.equal(cssRes.status, 200);
+  assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
+
+  const candles = generatePracticeCandles('BTCUSDT', '15m', 90);
+  const analysis = analyzeCandlesConfluence(candles, 'BTCUSDT', '15m');
+  assert.ok(['STRONG BUY', 'BUY', 'WAIT (NO TRADE)', 'SELL', 'STRONG SELL'].includes(analysis.signal));
+  assert.ok(analysis.tradeSetup.stopLoss > 0 && analysis.tradeSetup.takeProfit1 > 0);
+});
+
+test('screenshot offline vision analyzer, mentor coach, and paper journal endpoints work', async () => {
+  // Generate tiny valid PNG chart screenshot via Python PIL cleanly in memory
+  const b64Img = execFileSync('python3', [
+    '-c',
+    'import io, base64; from PIL import Image, ImageDraw; img=Image.new("RGB",(240,180),(11,14,20)); d=ImageDraw.Draw(img); d.rectangle([40,100,60,140],fill=(14,203,129)); d.rectangle([80,80,100,120],fill=(14,203,129)); d.rectangle([120,55,140,95],fill=(14,203,129)); d.rectangle([160,35,180,75],fill=(14,203,129)); buf=io.BytesIO(); img.save(buf,format="PNG"); print("data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode())',
+  ]).toString().trim();
+
+  const vis = await fetch(`${baseUrl}/api/vision/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ imageBase64: b64Img, style: 'Intraday', language: 'Hinglish' }),
+  });
+  const visData = await vis.json();
+  assert.equal(vis.status, 200);
+  assert.equal(visData.ok, true);
+  assert.ok(visData.signal.includes('BUY'));
+
+  const mnt = await fetch(`${baseUrl}/api/mentor/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: 'Stop-Loss kahan lagayein?' }),
+  });
+  const mntData = await mnt.json();
+  assert.equal(mnt.status, 200);
+  assert.ok(mntData.answer.length > 20);
+
+  const openRes = await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'open', symbol: 'BTCUSDT', direction: 'LONG', entry: 90000, stopLoss: 88000, takeProfit: 94000, sizeUsd: 1000 }),
+  });
+  const jData = await openRes.json();
+  assert.equal(openRes.status, 200);
+  assert.ok(jData.trades.length >= 1);
+
+  await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'reset' }),
+  });
+});
