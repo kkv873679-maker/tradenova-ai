@@ -14,7 +14,7 @@ const {
   saveSettings,
 } = require('./src/config');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('./src/indicators');
-const { fetchDeltaCandles, fetchDeltaTicker, getDeltaAccount, normalizeDeltaSymbol, placeDeltaOrder } = require('./src/deltaExchange');
+const { cancelAllDeltaOrders, fetchDeltaCandles, fetchDeltaTicker, getDeltaAccount, normalizeDeltaSymbol, placeDeltaOrder } = require('./src/deltaExchange');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -175,7 +175,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.7',
+      version: '1.1.8',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),
@@ -336,6 +336,16 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, { ok: true, order });
   }
 
+  if (pathname === '/api/delta/cancel_all' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    if (body.confirmed !== true) {
+      return sendJson(res, 400, { ok: false, error: 'Explicit confirmation required before cancelling all open Delta orders.' });
+    }
+    const s = loadSettings();
+    const resDelta = await cancelAllDeltaOrders(body.deltaEnv || s.deltaEnv, s.deltaApiKey, s.deltaApiSecret);
+    return sendJson(res, 200, { ok: true, result: resDelta });
+  }
+
   if (pathname === '/api/journal' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, ...readJournal() });
   }
@@ -343,6 +353,17 @@ async function handleApi(req, res, pathname, urlObj) {
   if (pathname === '/api/journal' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const j = readJournal();
+    const closeTradeObj = (tr, exitPriceRaw) => {
+      const exitPrice = Number(exitPriceRaw || tr.entry);
+      const pct = tr.direction === 'SHORT' ? (tr.entry - exitPrice) / tr.entry : (exitPrice - tr.entry) / tr.entry;
+      tr.pnl = Number((tr.sizeUsd * pct).toFixed(2));
+      tr.exitPrice = exitPrice;
+      tr.status = 'CLOSED';
+      tr.closedAt = new Date().toISOString();
+      j.balance = Number((j.balance + tr.pnl).toFixed(2));
+      return tr.pnl;
+    };
+    let closedCount = 0;
     if (body.action === 'open') {
       const trade = {
         id: `tr_${Date.now().toString(36)}`,
@@ -361,23 +382,26 @@ async function handleApi(req, res, pathname, urlObj) {
     } else if (body.action === 'close') {
       const tr = j.trades.find((x) => x.id === body.id && x.status === 'OPEN');
       if (tr) {
-        const exitPrice = Number(body.exitPrice || tr.entry);
-        const pct = tr.direction === 'SHORT'
-          ? (tr.entry - exitPrice) / tr.entry
-          : (exitPrice - tr.entry) / tr.entry;
-        tr.pnl = Number((tr.sizeUsd * pct).toFixed(2));
-        tr.exitPrice = exitPrice;
-        tr.status = 'CLOSED';
-        tr.closedAt = new Date().toISOString();
-        j.balance = Number((j.balance + tr.pnl).toFixed(2));
+        closeTradeObj(tr, body.exitPrice);
+        closedCount = 1;
         writeJournal(j);
       }
+    } else if (body.action === 'close_all') {
+      const priceMap = body.prices && typeof body.prices === 'object' ? body.prices : {};
+      j.trades.forEach((tr) => {
+        if (tr.status === 'OPEN') {
+          const px = priceMap[tr.symbol] || body.exitPrice || tr.entry;
+          closeTradeObj(tr, px);
+          closedCount++;
+        }
+      });
+      if (closedCount > 0) writeJournal(j);
     } else if (body.action === 'reset') {
       j.balance = DEMO_START_BALANCE;
       j.trades = [];
       writeJournal(j);
     }
-    return sendJson(res, 200, { ok: true, ...j });
+    return sendJson(res, 200, { ok: true, closedCount, ...j });
   }
 
   return sendJson(res, 404, { error: `Unknown endpoint: ${pathname}` });

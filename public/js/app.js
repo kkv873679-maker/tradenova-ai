@@ -129,6 +129,17 @@ function syncHeaderPortfolioStrip() {
   if (els.topLivePnl) { els.topLivePnl.textContent = pnlTxt; els.topLivePnl.style.color = pnlCol; }
   if (els.tradeCountBadge) els.tradeCountBadge.textContent = `${trades.length} (${open.length} Open)`;
   if (els.tradeOpenPnl) { els.tradeOpenPnl.textContent = pnlTxt; els.tradeOpenPnl.style.color = pnlCol; }
+  const btnScanAll = document.getElementById('btnScanCloseAll');
+  if (btnScanAll) {
+    btnScanAll.classList.toggle('hidden', open.length === 0);
+    btnScanAll.textContent = `⚡ Ek Saath Close All (${open.length} Open • ${pnlTxt})`;
+  }
+  const btnCloseAll = document.getElementById('btnCloseAllTrades');
+  if (btnCloseAll) {
+    btnCloseAll.textContent = `⚡ Close All (${open.length})`;
+    btnCloseAll.disabled = open.length === 0;
+    btnCloseAll.style.opacity = open.length === 0 ? '0.45' : '1';
+  }
 }
 
 function drawBothCharts() {
@@ -540,6 +551,11 @@ async function submitInAppOrder(side) {
 
 document.getElementById('btnPlaceBuy').onclick = () => submitInAppOrder('buy');
 document.getElementById('btnPlaceSell').onclick = () => submitInAppOrder('sell');
+document.getElementById('btnCancelAllDelta').onclick = () => {
+  state.pendingDeltaOrder = { action: 'cancel_all', confirmed: true };
+  document.getElementById('deltaConfirmText').textContent = 'Confirm: Delta Exchange ke sabhi Open Orders ek saath cancel karein?';
+  document.getElementById('deltaConfirmBox').classList.remove('hidden');
+};
 document.getElementById('btnCancelDeltaOrder').onclick = () => {
   state.pendingDeltaOrder = null;
   document.getElementById('deltaConfirmBox').classList.add('hidden');
@@ -547,19 +563,35 @@ document.getElementById('btnCancelDeltaOrder').onclick = () => {
 document.getElementById('btnConfirmDeltaOrder').onclick = async () => {
   if (!state.pendingDeltaOrder) return;
   const box = document.getElementById('deltaLiveBox');
-  box.textContent = 'Placing order on Delta Exchange...';
+  const isCancelAll = state.pendingDeltaOrder.action === 'cancel_all';
+  box.textContent = isCancelAll ? 'Cancelling all Delta open orders...' : 'Placing order on Delta Exchange...';
   try {
-    const res = await deltaApi('/api/delta/order', 'POST', state.pendingDeltaOrder);
+    const endpoint = isCancelAll ? '/api/delta/cancel_all' : '/api/delta/order';
+    const res = await deltaApi(endpoint, 'POST', state.pendingDeltaOrder);
     document.getElementById('deltaConfirmBox').classList.add('hidden');
     state.pendingDeltaOrder = null;
     box.style.color = '#0ecb81';
-    box.textContent = `Delta Order Placed! ID: ${res.order?.id || 'OK'} • Status: ${res.order?.state || 'submitted'}`;
-    showToast('Delta Live Order Placed!');
+    box.textContent = isCancelAll ? 'All open Delta orders cancelled!' : `Delta Order Placed! ID: ${res.order?.id || 'OK'} • Status: ${res.order?.state || 'submitted'}`;
+    showToast(isCancelAll ? 'Sabhi Delta Open Orders Cancelled!' : 'Delta Live Order Placed!');
   } catch (err) {
     box.style.color = '#f6465d';
     box.textContent = `Delta Error: ${err.message}`;
   }
 };
+
+async function closeAllOpenDemoTrades() {
+  const open = (state.allTrades || []).filter((t) => t.status === 'OPEN');
+  if (!open.length) return showToast('Koi open trade nahi hai.');
+  const prices = {};
+  open.forEach((tr) => { prices[tr.symbol] = getLivePriceForTrade(tr); });
+  const prevBal = Number(state.balance || 1000000);
+  const res = await journalAction({ action: 'close_all', prices });
+  const diff = Number((Number(res.balance ?? prevBal) - prevBal).toFixed(2));
+  showToast(`${res.closedCount || open.length} trades ek saath close! P&L: ${diff >= 0 ? '+' : ''}$${diff}`);
+  await renderPaperTab();
+}
+document.getElementById('btnScanCloseAll').onclick = closeAllOpenDemoTrades;
+document.getElementById('btnCloseAllTrades').onclick = closeAllOpenDemoTrades;
 
 document.getElementById('btnResetPaper').onclick = async () => {
   await journalAction({ action: 'reset' });

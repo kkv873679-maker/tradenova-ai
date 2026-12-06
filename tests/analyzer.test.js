@@ -2,8 +2,13 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+
+const tmpData = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'tradenova-test-'));
+process.env.TRADENOVA_DATA_DIR = tmpData;
 
 const { startServer } = require('../server');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('../src/indicators');
@@ -19,6 +24,7 @@ test.before(async () => {
 
 test.after(async () => {
   if (server) await new Promise((r) => server.close(r));
+  fs.rmSync(tmpData, { recursive: true, force: true });
 });
 
 test('health, CSS no-store header, and confluence indicator math work cleanly', async () => {
@@ -26,9 +32,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.7');
+  assert.equal(data.version, '1.1.8');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.7`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.8`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -121,6 +127,21 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   assert.equal(openRes.status, 200);
   assert.ok(jData.trades.length >= 1);
 
+  await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'open', symbol: 'ETHUSDT', direction: 'SHORT', entry: 3500, stopLoss: 3600, takeProfit: 3300, sizeUsd: 1000 }),
+  });
+  const closeAllRes = await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'close_all', prices: { BTCUSDT: 91800, ETHUSDT: 3430 } }),
+  });
+  const closeAllData = await closeAllRes.json();
+  assert.equal(closeAllRes.status, 200);
+  assert.equal(closeAllData.closedCount, 2);
+  assert.equal(closeAllData.trades.filter((t) => t.status === 'OPEN').length, 0);
+
   const resetRes = await fetch(`${baseUrl}/api/journal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -129,11 +150,18 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   const resetData = await resetRes.json();
   assert.equal(resetData.balance, 1000000);
 
-  // Live Delta Order safety guard requires explicit confirmed === true
+  // Live Delta Order & Cancel All safety guards require explicit confirmed === true
   const deltaBlocked = await fetch(`${baseUrl}/api/delta/order`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ symbol: 'BTCUSD', side: 'buy', size: 1 }),
   });
   assert.equal(deltaBlocked.status, 400);
+
+  const cancelAllBlocked = await fetch(`${baseUrl}/api/delta/cancel_all`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(cancelAllBlocked.status, 400);
 });

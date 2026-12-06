@@ -124,6 +124,11 @@ async function placeDeltaOrder(env, apiKey, apiSecret, opts) {
   return deltaRequest(env, 'POST', '/v2/orders', { body: payload, apiKey, apiSecret });
 }
 
+async function cancelAllDeltaOrders(env, apiKey, apiSecret) {
+  if (!apiKey || !apiSecret) throw new Error('Delta API Key aur Secret Connect tab mein save karein.');
+  return deltaRequest(env, 'DELETE', '/v2/orders/all', { apiKey, apiSecret });
+}
+
 module.exports = {
   DELTA_ENV_BASE,
   getDeltaBase,
@@ -134,4 +139,5 @@ module.exports = {
   getDeltaProductId,
   getDeltaAccount,
   placeDeltaOrder,
+  cancelAllDeltaOrders,
 };
