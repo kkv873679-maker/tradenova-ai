@@ -158,10 +158,16 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
       const lowP = 100 * (1 - botY / roiH);
       const midP = (highP + lowP) * 0.5;
       const bull = bSum >= rSum;
-      candles.push({ o: midP, h: highP, l: lowP, c: bull ? midP + (highP - lowP) * 0.3 : midP - (highP - lowP) * 0.3, bull, span: highP - lowP });
+      const span = highP - lowP;
+      const o = bull ? midP - span * 0.3 : midP + span * 0.3;
+      const cVal = bull ? midP + span * 0.3 : midP - span * 0.3;
+      candles.push({ o, h: highP, l: lowP, c: cVal, bull, span });
     }
   }
 
+  const closes = candles.length ? candles.map((k) => k.c) : [50, 50];
+  const emaFn = (arr, per) => { let e = arr[0], k = 2 / (per + 1); for (let i = 1; i < arr.length; i++) e = arr[i] * k + e * (1 - k); return e; };
+  const ema5 = emaFn(closes, 5), ema13 = emaFn(closes, 13);
   const recent = candles.slice(-16);
   const flashAnomaly = candles.some((k) => k.span > 38);
   const rHigh = Math.max(...recent.map((k) => k.h), 60);
@@ -180,26 +186,32 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
   }
   const chartRsi = losses < 0.01 ? (gains > 0 ? 85 : 50) : Number((100 - 100 / (1 + gains / losses)).toFixed(1));
 
-  let signal = isBin ? 'WAIT ⏸ (Sideways)' : 'WAIT (Range)';
-  let conf = 55;
+  // 4-Factor Pixel Confluence
+  let leanRaw = 50;
+  leanRaw += (cur.c > ema5 && ema5 >= ema13) ? 10 : (cur.c < ema5 && ema5 <= ema13) ? -10 : (ema5 >= ema13 ? 4 : -4);
+  const last3 = recent.slice(-3);
+  const b3 = last3.filter((k) => k.bull).length;
+  leanRaw += (b3 - (last3.length - b3)) * 4.5 + (cur.bull ? 5 : -5);
+  leanRaw += chartRsi < 30 ? 9 : chartRsi > 72 ? -9 : chartRsi > 53 ? 5 : chartRsi < 47 ? -5 : 0;
   const rng = Math.max(5, rHigh - rLow);
   const hasPriorCeiling = bearRecent >= 1 && recent.slice(0, -2).some((k) => k.h >= rHigh - rng * 0.14);
-  if (posInRange > 0.86 && cur.bull && hasPriorCeiling) {
-    signal = isBin ? 'WAIT ⏸ (At Resistance)' : 'WAIT (Resistance Test)';
-    conf = 58;
-  } else if (cur.bull && bullRecent >= 4 && (!hasPriorCeiling || posInRange < 0.84)) {
-    signal = isBin ? 'CALL ↗ (Up Bias)' : 'BUY (Bullish Bias)';
-    conf = flashAnomaly ? 59 : 71;
-  } else if (!cur.bull && bearRecent >= 4 && posInRange > 0.18) {
-    signal = isBin ? 'PUT ↘ (Down Bias)' : 'SELL (Bearish Bias)';
-    conf = flashAnomaly ? 59 : 71;
-  }
+  if (posInRange > 0.86 && hasPriorCeiling) leanRaw -= 8;
+  else if (posInRange < 0.16 && bullRecent >= 1) leanRaw += 8;
 
-  const leanRaw = 50 + (cur.bull ? 10 : -10) + (bullRecent - bearRecent) * 4 + (chartRsi > 53 ? 6 : chartRsi < 47 ? -6 : 0) + (posInRange > 0.84 ? -5 : posInRange < 0.16 ? 5 : 0);
-  const upChance = Math.max(18, Math.min(84, Math.round(leanRaw)));
+  const upChance = Math.max(16, Math.min(86, Math.round(leanRaw)));
   const downChance = 100 - upChance;
   const directionBias = upChance >= 50 ? 'UP' : 'DOWN';
   const directCall = directionBias === 'UP' ? 'BUY / UPAR ↗' : 'SELL / NEECHE ↘';
+
+  const edge = Math.abs(upChance - 50);
+  const setupGrade = edge >= 18 ? 'STRONG SETUP' : edge >= 8 ? 'GOOD SETUP' : 'CHOPPY • LOW BET ONLY';
+  const signal = edge >= 18
+    ? (isBin ? (directionBias === 'UP' ? 'STRONG CALL ↗' : 'STRONG PUT ↘') : (directionBias === 'UP' ? 'STRONG BUY' : 'STRONG SELL'))
+    : edge >= 8
+      ? (isBin ? (directionBias === 'UP' ? 'CALL ↗ (Next Candle)' : 'PUT ↘ (Next Candle)') : (directionBias === 'UP' ? 'BUY (Uptrend Lean)' : 'SELL (Downtrend Lean)'))
+      : (isBin ? (directionBias === 'UP' ? 'CALL ↗ (Low Risk Only)' : 'PUT ↘ (Low Risk Only)') : (directionBias === 'UP' ? 'BUY (Weak Lean)' : 'SELL (Weak Lean)'));
+  const conf = Math.max(51, Math.min(84, 50 + edge * 2 - (flashAnomaly ? 7 : 0)));
+  const emaTrend = ema5 >= ema13 ? 'EMA5 > EMA13 (Up)' : 'EMA5 < EMA13 (Down)';
 
   const resY = Number((0.17 + (1 - rHigh / 100) * 0.6).toFixed(2));
   const supY = Number((0.17 + (1 - rLow / 100) * 0.6).toFixed(2));
@@ -207,8 +219,10 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
 
   return {
     ok: true,
-    engine: 'browser-pixel-candle-ai',
+    engine: 'browser-pixel-ai-v2',
     signal,
+    setupGrade,
+    emaTrend,
     directCall,
     directionBias,
     upChance,

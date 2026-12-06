@@ -131,17 +131,30 @@ export function renderVisionOverlay(canvas, img, overlay) {
   if (!overlay) return;
 
   const lines = [
-    { key: 'resY', color: '#f6465d', label: 'RESISTANCE' },
-    { key: 'supY', color: '#0ecb81', label: 'SUPPORT' },
-    { key: 'tpY', color: '#0ecb81', label: 'TARGET (TP)' },
-    { key: 'entryY', color: '#2962ff', label: 'ENTRY ZONE' },
-    { key: 'slY', color: '#f6465d', label: 'STOP LOSS (SL)' },
+    { key: 'resY', color: '#f6465d', label: 'RES' },
+    { key: 'supY', color: '#0ecb81', label: 'SUP' },
+    { key: 'tpY', color: '#0ecb81', label: 'TARGET TP' },
+    { key: 'entryY', color: '#2962ff', label: 'ENTRY' },
+    { key: 'slY', color: '#f6465d', label: 'STOP LOSS' },
   ];
 
+  const yMap = {};
   lines.forEach((ln) => {
-    const ratio = Number(overlay[ln.key]);
-    if (!Number.isFinite(ratio)) return;
-    const y = Math.max(18, Math.min(h - 18, ratio * h));
+    const r = Number(overlay[ln.key]);
+    if (Number.isFinite(r)) yMap[ln.key] = Math.max(18, Math.min(h - 18, r * h));
+  });
+  if (yMap.entryY && yMap.tpY) {
+    ctx.fillStyle = 'rgba(14, 203, 129, 0.14)';
+    ctx.fillRect(14, Math.min(yMap.entryY, yMap.tpY), w - 28, Math.abs(yMap.tpY - yMap.entryY));
+  }
+  if (yMap.entryY && yMap.slY) {
+    ctx.fillStyle = 'rgba(246, 70, 93, 0.14)';
+    ctx.fillRect(14, Math.min(yMap.entryY, yMap.slY), w - 28, Math.abs(yMap.slY - yMap.entryY));
+  }
+
+  lines.forEach((ln) => {
+    const y = yMap[ln.key];
+    if (y === undefined) return;
     ctx.save();
     ctx.strokeStyle = ln.color;
     ctx.lineWidth = 2;
@@ -150,11 +163,15 @@ export function renderVisionOverlay(canvas, img, overlay) {
     ctx.moveTo(12, y);
     ctx.lineTo(w - 12, y);
     ctx.stroke();
+    const bw = 78;
     ctx.fillStyle = ln.color;
-    ctx.fillRect(14, y - 16, 118, 16);
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(w - bw - 14, y - 9, bw, 18, 5) : ctx.rect(w - bw - 14, y - 9, bw, 18);
+    ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 10px sans-serif';
-    ctx.fillText(ln.label, 19, y - 4);
+    ctx.textAlign = 'center';
+    ctx.fillText(ln.label, w - bw / 2 - 14, y + 3);
     ctx.restore();
   });
 }

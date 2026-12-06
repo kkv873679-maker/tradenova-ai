@@ -100,9 +100,15 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
     else if (p.bias === 'bear') { score -= 9; reasonsHi.push(`Pattern "${p.name}" bearish signal de raha hai.`); }
   });
 
+  const lastVol = Number(last.v || 0);
+  const avgVol = candles.slice(-21, -1).reduce((a, c) => a + Number(c.v || 0), 0) / 20;
+  const volRatio = avgVol > 0 ? Number((lastVol / avgVol).toFixed(2)) : 1.0;
+  if (volRatio >= 1.3) score += last.c >= last.o ? 5 : -5;
+
   score = Math.max(5, Math.min(96, Math.round(score)));
-  const isBull = score >= 62, isBear = score <= 38;
-  const signal = score >= 76 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 24 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
+  const isBull = score >= 60, isBear = score <= 40;
+  const signal = score >= 74 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 26 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
+  const setupGrade = score >= 74 || score <= 26 ? 'STRONG SETUP' : isBull || isBear ? 'GOOD SETUP' : 'CHOPPY • LOW RISK ONLY';
   const confidence = isBull ? score : isBear ? 100 - score : Math.max(40, 100 - Math.abs(score - 50) * 2);
   const upChance = score === 50 ? (rsiNow >= 50 || last.c >= last.o ? 52 : 48) : score;
   const downChance = 100 - upChance;
@@ -121,11 +127,11 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
   }
 
   return {
-    symbol, interval, price: fmtPrice(price), signal,
+    symbol, interval, price: fmtPrice(price), signal, setupGrade,
     directCall, directionBias, upChance, downChance,
     direction: isBull ? 'LONG' : isBear ? 'SHORT' : 'NEUTRAL',
     confidence,
-    metrics: { ema9: fmtPrice(e9), ema21: fmtPrice(e21), ema50: fmtPrice(e50), rsi14: Number(rsiNow.toFixed(1)), macdHist: Number(histNow.toFixed(4)), atr14: fmtPrice(atr), support: fmtPrice(nearestSup), resistance: fmtPrice(nearestRes) },
+    metrics: { ema9: fmtPrice(e9), ema21: fmtPrice(e21), ema50: fmtPrice(e50), volRatio, rsi14: Number(rsiNow.toFixed(1)), macdHist: Number(histNow.toFixed(4)), atr14: fmtPrice(atr), support: fmtPrice(nearestSup), resistance: fmtPrice(nearestRes) },
     patterns,
     series: { ema9, ema21, ema50 },
     tradeSetup: { entry: fmtPrice(price), stopLoss: fmtPrice(sl), takeProfit1: fmtPrice(tp1), takeProfit2: fmtPrice(tp2), riskReward: '1 : 2.5' },

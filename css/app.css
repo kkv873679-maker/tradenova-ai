@@ -1,14 +1,14 @@
 :root {
-  --bg: #0b0e14;
-  --card: #131722;
-  --card-2: #1b202e;
+  --bg: #06090f;
+  --card: #0e1420;
+  --card-2: #161e2e;
   --border: rgba(255, 255, 255, 0.08);
-  --text: #f0f4fa;
-  --muted: #848e9c;
+  --text: #f3f7ff;
+  --muted: #8a97ad;
   --green: #0ecb81;
   --red: #f6465d;
-  --blue: #2962ff;
-  --gold: #f0b90b;
+  --blue: #3b82f6;
+  --gold: #f5b922;
 }
 
 * {
@@ -21,10 +21,11 @@ html, body {
   padding: 0;
   width: 100%;
   height: 100%;
-  background: var(--bg);
+  background: radial-gradient(circle at top center, rgba(41, 98, 255, 0.14), transparent 42%), var(--bg);
   color: var(--text);
   overflow: hidden;
   user-select: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .app-shell {
@@ -35,9 +36,10 @@ html, body {
 }
 
 .topbar {
-  height: 52px;
+  height: 54px;
   padding: 0 14px;
-  background: var(--card);
+  background: rgba(14, 20, 32, 0.92);
+  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -102,10 +104,11 @@ html, body {
 }
 
 .controls-card, .card, .chart-card, .signal-card {
-  background: var(--card);
+  background: linear-gradient(180deg, rgba(22, 30, 46, 0.45), rgba(14, 20, 32, 0.96));
   border: 1px solid var(--border);
-  border-radius: 13px;
-  padding: 10px 12px;
+  border-radius: 15px;
+  padding: 11px 13px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 
 .sym-row {
@@ -258,12 +261,16 @@ html, body {
 }
 .lvl-box {
   background: var(--card-2);
-  border-radius: 9px;
-  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-left: 3px solid var(--blue);
+  border-radius: 10px;
+  padding: 9px 10px;
 }
 .lvl-box small { display: block; font-size: 10px; color: var(--muted); }
 .lvl-box strong { font-size: 13px; }
+.lvl-box.sl { border-left-color: var(--red); }
 .lvl-box.sl strong { color: var(--red); }
+.lvl-box.tp { border-left-color: var(--green); }
 .lvl-box.tp strong { color: var(--green); }
 
 .reasons-list {
@@ -417,8 +424,9 @@ select, .txt-input, .calc-grid input {
 
 /* Bottom Nav */
 .bottom-nav {
-  height: 58px;
-  background: var(--card);
+  height: 60px;
+  background: rgba(14, 20, 32, 0.96);
+  backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   display: flex;
   justify-content: space-around;
@@ -434,10 +442,16 @@ select, .txt-input, .calc-grid input {
   align-items: center;
   gap: 3px;
   font-size: 10px;
+  font-weight: 700;
   cursor: pointer;
-  padding: 4px 10px;
+  padding: 5px 12px;
+  border-radius: 10px;
 }
-.nav-btn.active { color: var(--blue); }
+.nav-btn.active {
+  color: #fff;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
 
 .toast {
   position: fixed;
