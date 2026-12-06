@@ -8,10 +8,12 @@ import {
   deltaApi,
   fetchMarketAndScan,
   generatePracticeCandlesClient,
+  getLocalDeltaCreds,
   getLocalGeminiKey,
   getLocalProviders,
   isServerOnline,
   journalAction,
+  setLocalDeltaCreds,
   setLocalGeminiKey,
   setLocalProviders,
   testGeminiKey,
@@ -577,16 +579,18 @@ document.getElementById('btnSaveDelta').onclick = async () => {
   const deltaEnv = document.getElementById('inpDeltaEnv').value;
   const deltaApiKey = document.getElementById('inpDeltaKey').value.trim();
   const deltaApiSecret = document.getElementById('inpDeltaSecret').value.trim();
-  const msg = document.getElementById('deltaStatusMsg');
-  if (!isServerOnline()) {
-    msg.style.color = '#f0b90b';
-    return (msg.textContent = 'Delta live API signing sirf local TradeNova server (127.0.0.1:4700) par chalti hai.');
-  }
-  await apiJson('/api/settings', {
-    method: 'POST',
-    body: JSON.stringify({ deltaEnv, ...(deltaApiKey ? { deltaApiKey } : {}), ...(deltaApiSecret ? { deltaApiSecret } : {}) }),
+  setLocalDeltaCreds({
+    env: deltaEnv,
+    ...(deltaApiKey ? { apiKey: deltaApiKey } : {}),
+    ...(deltaApiSecret ? { apiSecret: deltaApiSecret } : {}),
   });
-  showToast('Delta Keys locally saved (0600)!');
+  if (isServerOnline()) {
+    await apiJson('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ deltaEnv, ...(deltaApiKey ? { deltaApiKey } : {}), ...(deltaApiSecret ? { deltaApiSecret } : {}) }),
+    }).catch(() => {});
+  }
+  showToast('Delta Keys saved! Syncing account...');
   syncDeltaAccountView();
 };
 document.getElementById('btnTestDelta').onclick = syncDeltaAccountView;
@@ -678,7 +682,9 @@ async function init() {
     els.aiBadge.textContent = `${(state.aiProvider || 'Pro').toUpperCase()} AI`;
     els.aiBadge.className = 'pill live';
   }
-  if (h.hasDeltaKey) syncDeltaAccountView().catch(() => {});
+  const localDelta = getLocalDeltaCreds();
+  if (localDelta.env) document.getElementById('inpDeltaEnv').value = localDelta.env;
+  if (h.hasDeltaKey || (localDelta.apiKey && localDelta.apiSecret)) syncDeltaAccountView().catch(() => {});
   updateCalc();
   appendChatBubble(els.mentorThread, 'ai', 'Namaste! Main TradeNova AI Coach hoon 👋. Poochhein: "Upar jayega ya neeche?", "Abhi Buy karu ya Sell?", ya koi bhi trading sawaal!');
   await renderPaperTab();
