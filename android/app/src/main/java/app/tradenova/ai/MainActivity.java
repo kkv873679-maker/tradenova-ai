@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -20,9 +21,15 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -77,6 +84,7 @@ public class MainActivity extends Activity {
         ws.setAllowUniversalAccessFromFileURLs(true);
         ws.setSupportZoom(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        webView.addJavascriptInterface(new DeltaBridge(), "TradeNovaNative");
 
         webView.setWebViewClient(new WebViewClient() {
             private String mimeFor(String path) {
@@ -166,5 +174,53 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
+    }
+
+    private static class DeltaBridge {
+        @JavascriptInterface
+        public String deltaCall(String urlStr, String method, String apiKey, String signature, String timestamp, String bodyStr) {
+            try {
+                if (urlStr == null || (!urlStr.startsWith("https://api.india.delta.exchange/")
+                        && !urlStr.startsWith("https://api.delta.exchange/")
+                        && !urlStr.startsWith("https://testnet-api.delta.exchange/"))) {
+                    return new JSONObject().put("status", 403).put("body", "{\"error\":{\"code\":\"blocked_host\"}}").toString();
+                }
+                HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setRequestMethod(method);
+                conn.setConnectTimeout(9000);
+                conn.setReadTimeout(9000);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "TradeNova-Android/1.1.5");
+                if (apiKey != null && !apiKey.isEmpty()) {
+                    conn.setRequestProperty("api-key", apiKey);
+                    conn.setRequestProperty("signature", signature);
+                    conn.setRequestProperty("timestamp", timestamp);
+                }
+                if (bodyStr != null && !bodyStr.isEmpty() && ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method))) {
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setDoOutput(true);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(bodyStr.getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+                int code = conn.getResponseCode();
+                InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                }
+                conn.disconnect();
+                return new JSONObject().put("status", code).put("body", sb.toString()).toString();
+            } catch (Exception e) {
+                try {
+                    return new JSONObject().put("status", 500).put("body", "{\"error\":{\"message\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}").toString();
+                } catch (Exception ignored) {
+                    return "{\"status\":500,\"body\":\"{}\"}";
+                }
+            }
+        }
     }
 }

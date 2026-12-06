@@ -26,16 +26,21 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.4');
+  assert.equal(data.version, '1.1.5');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.4`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.5`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
-  // Delta Exchange signature & symbol normalization check
+  // Delta Exchange signature parity across Node Crypto and WebCrypto SubtleCrypto
   assert.equal(normalizeDeltaSymbol('BTCUSDT'), 'BTCUSD');
   const sig = signDeltaRequest('test-secret', 'GET', '1700000000', '/v2/wallet/balances', '');
   assert.equal(sig.length, 64);
+  const enc = new TextEncoder();
+  const wKey = await globalThis.crypto.subtle.importKey('raw', enc.encode('test-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const wBuf = await globalThis.crypto.subtle.sign('HMAC', wKey, enc.encode('GET1700000000/v2/wallet/balances'));
+  const webSig = Array.from(new Uint8Array(wBuf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  assert.equal(webSig, sig);
 
   const candles = generatePracticeCandles('BTCUSDT', '15m', 90);
   const analysis = analyzeCandlesConfluence(candles, 'BTCUSDT', '15m');

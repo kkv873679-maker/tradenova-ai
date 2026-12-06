@@ -3,10 +3,19 @@ export { analyzeCandlesClient, generatePracticeCandlesClient };
 
 const LS_KEY = 'tradenova_gemini_key';
 const LS_PROVIDERS = 'tradenova_ai_providers';
+const LS_DELTA = 'tradenova_delta_creds';
 const LS_JOURNAL = 'tradenova_paper_journal';
 const DEMO_START = 1000000;
-const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
-export let API_BASE = isHttp && location.port === '4700' ? '' : 'http://127.0.0.1:4700';
+const DELTA_BASES = {
+  india: 'https://api.india.delta.exchange',
+  global: 'https://api.delta.exchange',
+  testnet: 'https://testnet-api.delta.exchange',
+};
+const locProto = typeof location !== 'undefined' ? location.protocol : '';
+const locPort = typeof location !== 'undefined' ? location.port : '';
+const locHost = typeof location !== 'undefined' ? location.hostname : '';
+const isHttp = locProto === 'http:' || locProto === 'https:';
+export let API_BASE = isHttp && locPort === '4700' ? '' : 'http://127.0.0.1:4700';
 let serverOnline = false;
 
 export function isServerOnline() { return serverOnline; }
@@ -18,18 +27,91 @@ export function getLocalProviders() {
 export function setLocalProviders(obj) {
   try { localStorage.setItem(LS_PROVIDERS, JSON.stringify({ ...getLocalProviders(), ...obj })); } catch {}
 }
+export function getLocalDeltaCreds() {
+  try { return JSON.parse(localStorage.getItem(LS_DELTA) || '{}') || {}; } catch { return {}; }
+}
+export function setLocalDeltaCreds(obj) {
+  const next = { env: 'india', ...getLocalDeltaCreds(), ...obj };
+  try { localStorage.setItem(LS_DELTA, JSON.stringify(next)); } catch {}
+  return next;
+}
+
+export async function signDeltaHmacHex(secret, payload) {
+  const enc = new TextEncoder();
+  const key = await globalThis.crypto.subtle.importKey('raw', enc.encode(String(secret || '')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sigBuf = await globalThis.crypto.subtle.sign('HMAC', key, enc.encode(String(payload || '')));
+  return Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function deltaDirectRequest(method, apiPath, query = '', body = null) {
+  const creds = getLocalDeltaCreds();
+  const base = DELTA_BASES[creds.env] || DELTA_BASES.india;
+  const q = query ? (query.startsWith('?') ? query : `?${query}`) : '';
+  const bodyStr = body ? JSON.stringify(body) : '';
+  const pathWithQuery = `${apiPath}${q}`;
+  const url = `${base}${pathWithQuery}`;
+  const isPrivate = !apiPath.startsWith('/v2/products') && !apiPath.startsWith('/v2/tickers') && !apiPath.startsWith('/v2/history');
+  let apiKey = '', signature = '', timestamp = '';
+  if (isPrivate) {
+    if (!creds.apiKey || !creds.apiSecret) throw new Error('Connect tab mein apni Delta API Key aur Secret save karein.');
+    apiKey = creds.apiKey.trim();
+    timestamp = String(Math.floor(Date.now() / 1000));
+    signature = await signDeltaHmacHex(creds.apiSecret.trim(), `${method.toUpperCase()}${timestamp}${pathWithQuery}${bodyStr}`);
+  }
+  let status = 0, data = {};
+  if (typeof globalThis.TradeNovaNative?.deltaCall === 'function') {
+    const raw = JSON.parse(globalThis.TradeNovaNative.deltaCall(url, method.toUpperCase(), apiKey, signature, timestamp, bodyStr));
+    status = raw.status;
+    try { data = JSON.parse(raw.body || '{}'); } catch {}
+  } else {
+    const headers = { Accept: 'application/json' };
+    if (bodyStr) headers['Content-Type'] = 'application/json';
+    if (isPrivate) { headers['api-key'] = apiKey; headers.timestamp = timestamp; headers.signature = signature; }
+    const res = await fetch(url, { method: method.toUpperCase(), headers, body: bodyStr || undefined });
+    status = res.status;
+    data = await res.json().catch(() => ({}));
+  }
+  if (status < 200 || status >= 300 || data.success === false) {
+    throw new Error(String(data?.error?.code || data?.error?.message || data?.message || `Delta HTTP ${status}`));
+  }
+  return data.result !== undefined ? data.result : data;
+}
 
 export async function deltaApi(path, method = 'GET', body = null) {
-  if (!serverOnline) {
-    throw new Error('Delta Exchange private API signing ke liye local app server (127.0.0.1:4700) chahiye.');
+  if (serverOnline) {
+    return apiJson(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
   }
-  return apiJson(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const creds = getLocalDeltaCreds();
+  if (path === '/api/delta/account') {
+    const [balances, orders] = await Promise.all([
+      deltaDirectRequest('GET', '/v2/wallet/balances'),
+      deltaDirectRequest('GET', '/v2/orders', '?state=open').catch(() => []),
+    ]);
+    return { ok: true, env: creds.env || 'india', balances: Array.isArray(balances) ? balances : [], openOrders: Array.isArray(orders) ? orders : [] };
+  }
+  if (path === '/api/delta/order' && body) {
+    if (body.confirmed !== true) throw new Error('Explicit confirmation required.');
+    const rawSym = String(body.symbol || 'BTCUSD').toUpperCase();
+    const sym = rawSym.endsWith('USDT') ? `${rawSym.slice(0, -4)}USD` : rawSym;
+    const prod = await deltaDirectRequest('GET', `/v2/products/${encodeURIComponent(sym)}`);
+    if (!prod?.id) throw new Error(`Product ID not found for ${sym}`);
+    const payload = {
+      product_id: prod.id,
+      size: Math.max(1, Math.round(Number(body.size || 1))),
+      side: String(body.side || 'buy').toLowerCase(),
+      order_type: body.orderType === 'limit_order' ? 'limit_order' : 'market_order',
+      ...(body.orderType === 'limit_order' && body.limitPrice ? { limit_price: String(body.limitPrice) } : {}),
+    };
+    const order = await deltaDirectRequest('POST', '/v2/orders', '', payload);
+    return { ok: true, order };
+  }
+  throw new Error(`Unsupported offline endpoint: ${path}`);
 }
 
 export async function checkServerHealth() {
   const candidates = [];
-  if (isHttp && location.hostname !== 'tradenova.local') candidates.push('');
-  if (location.hostname !== 'kkv873679-maker.github.io') candidates.push('http://127.0.0.1:4700');
+  if (isHttp && locHost !== 'tradenova.local') candidates.push('');
+  if (locHost !== 'kkv873679-maker.github.io') candidates.push('http://127.0.0.1:4700');
   for (const base of new Set(candidates)) {
     try {
       const ctrl = new AbortController();
