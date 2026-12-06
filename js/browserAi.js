@@ -105,6 +105,11 @@ export async function deltaApi(path, method = 'GET', body = null) {
     const order = await deltaDirectRequest('POST', '/v2/orders', '', payload);
     return { ok: true, order };
   }
+  if (path === '/api/delta/cancel_all' && body) {
+    if (body.confirmed !== true) throw new Error('Explicit confirmation required.');
+    const result = await deltaDirectRequest('DELETE', '/v2/orders/all', '');
+    return { ok: true, result };
+  }
   throw new Error(`Unsupported offline endpoint: ${path}`);
 }
 
@@ -503,20 +508,31 @@ export async function journalAction(payload = null) {
       if (j.balance === 10000 && (!j.trades || !j.trades.length)) j.balance = DEMO_START;
     }
   } catch {}
+  const closeRec = (tr, exitRaw) => {
+    const ex = Number(exitRaw || tr.entry);
+    const pct = tr.direction === 'SHORT' ? (tr.entry - ex) / tr.entry : (ex - tr.entry) / tr.entry;
+    tr.pnl = Number((tr.sizeUsd * pct).toFixed(2));
+    tr.exitPrice = ex;
+    tr.status = 'CLOSED';
+    j.balance = Number((j.balance + tr.pnl).toFixed(2));
+  };
+  let closedCount = 0;
   if (payload?.action === 'open') {
     j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, sizeUsd: payload.sizeUsd || 1000, status: 'OPEN', pnl: 0 });
   } else if (payload?.action === 'close') {
     const tr = j.trades.find((x) => x.id === payload.id && x.status === 'OPEN');
-    if (tr) {
-      const ex = Number(payload.exitPrice || tr.entry);
-      const pct = tr.direction === 'SHORT' ? (tr.entry - ex) / tr.entry : (ex - tr.entry) / tr.entry;
-      tr.pnl = Number((tr.sizeUsd * pct).toFixed(2));
-      tr.status = 'CLOSED';
-      j.balance = Number((j.balance + tr.pnl).toFixed(2));
-    }
+    if (tr) { closeRec(tr, payload.exitPrice); closedCount = 1; }
+  } else if (payload?.action === 'close_all') {
+    const priceMap = payload.prices && typeof payload.prices === 'object' ? payload.prices : {};
+    j.trades.forEach((tr) => {
+      if (tr.status === 'OPEN') {
+        closeRec(tr, priceMap[tr.symbol] || payload.exitPrice || tr.entry);
+        closedCount++;
+      }
+    });
   } else if (payload?.action === 'reset') {
     j = { balance: DEMO_START, trades: [] };
   }
   try { localStorage.setItem(LS_JOURNAL, JSON.stringify(j)); } catch {}
-  return j;
+  return { ...j, closedCount };
 }

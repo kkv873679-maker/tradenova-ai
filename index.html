@@ -9,7 +9,7 @@
     body { margin: 0; background: #0b0e14; color: #f0f4fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hidden { display: none !important; }
   </style>
-  <link rel="stylesheet" href="css/app.css?v=1.1.7" />
+  <link rel="stylesheet" href="css/app.css?v=1.1.8" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -18,7 +18,7 @@
       <div class="brand">
         <div class="logo-box" id="logoSlot"></div>
         <div>
-          <strong>TradeNova</strong><span class="badge-pro">AI v1.1.7</span>
+          <strong>TradeNova</strong><span class="badge-pro">AI v1.1.8</span>
         </div>
       </div>
       <div class="top-right">
@@ -36,6 +36,7 @@
           <div class="metric-tile"><small>Trades Liye</small><strong id="topTradeCnt">0 (0 Open)</strong></div>
           <div class="metric-tile"><small>Live P&amp;L</small><strong id="topLivePnl">$0.00</strong></div>
         </div>
+        <button id="btnScanCloseAll" class="btn-sell hidden" style="width:100%;padding:8px;">⚡ Ek Saath Close All Open Trades (0)</button>
         <div class="controls-card">
           <div class="sym-row" id="symbolStrip"></div>
           <div class="tf-row">
@@ -174,7 +175,10 @@
             <h2 id="paperBalance">$1,000,000.00</h2>
             <div class="muted-txt" style="margin-top:3px;">Trades: <b id="tradeCountBadge">0</b> • Live P&amp;L: <b id="tradeOpenPnl">$0.00</b></div>
           </div>
-          <button id="btnResetPaper" class="btn-outline sm">Reset $1M</button>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <button id="btnCloseAllTrades" class="btn-sell" style="padding:6px 10px;font-size:11px;">⚡ Close All (0)</button>
+            <button id="btnResetPaper" class="btn-outline sm">Reset $1M</button>
+          </div>
         </div>
 
         <div class="chart-card">
@@ -234,6 +238,7 @@
             <button id="btnPlaceBuy" class="btn-buy" style="flex:1;">🟢 BUY / LONG ↗</button>
             <button id="btnPlaceSell" class="btn-sell" style="flex:1;">🔴 SELL / SHORT ↘</button>
           </div>
+          <button id="btnCancelAllDelta" class="btn-outline sm" style="width:100%;margin-top:7px;">⚡ Cancel All Open Delta Orders</button>
           <div id="deltaConfirmBox" class="advice-banner hidden" style="border-left-color:#f6465d;background:rgba(246,70,93,0.14);margin-top:10px;">
             <strong id="deltaConfirmText" style="display:block;margin-bottom:6px;"></strong>
             <div class="form-row">
@@ -337,6 +342,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="js/app.js?v=1.1.7"></script>
+  <script type="module" src="js/app.js?v=1.1.8"></script>
 </body>
 </html>
