@@ -7,6 +7,7 @@ const test = require('node:test');
 
 const { startServer } = require('../server');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('../src/indicators');
+const { normalizeDeltaSymbol, signDeltaRequest } = require('../src/deltaExchange');
 
 let server;
 let baseUrl;
@@ -25,11 +26,16 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.2');
+  assert.equal(data.version, '1.1.3');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.2`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.3`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
+
+  // Delta Exchange signature & symbol normalization check
+  assert.equal(normalizeDeltaSymbol('BTCUSDT'), 'BTCUSD');
+  const sig = signDeltaRequest('test-secret', 'GET', '1700000000', '/v2/wallet/balances', '');
+  assert.equal(sig.length, 64);
 
   const candles = generatePracticeCandles('BTCUSDT', '15m', 90);
   const analysis = analyzeCandlesConfluence(candles, 'BTCUSDT', '15m');
@@ -101,9 +107,19 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   assert.equal(openRes.status, 200);
   assert.ok(jData.trades.length >= 1);
 
-  await fetch(`${baseUrl}/api/journal`, {
+  const resetRes = await fetch(`${baseUrl}/api/journal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'reset' }),
   });
+  const resetData = await resetRes.json();
+  assert.equal(resetData.balance, 1000000);
+
+  // Live Delta Order safety guard requires explicit confirmed === true
+  const deltaBlocked = await fetch(`${baseUrl}/api/delta/order`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol: 'BTCUSD', side: 'buy', size: 1 }),
+  });
+  assert.equal(deltaBlocked.status, 400);
 });

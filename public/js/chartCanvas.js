@@ -77,11 +77,36 @@ export function renderCandlestickChart(canvas, candles, analysis) {
     ctx.fillRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
   });
 
-  // EMA 9 & 21 Curves
+  // EMA 9 & 21 Curves + Auto Trendlines
   if (analysis?.series?.ema9) {
     drawCurve(ctx, analysis.series.ema9.slice(offset), step, toY, '#00e5ff');
     drawCurve(ctx, analysis.series.ema21.slice(offset), step, toY, '#f0b90b');
   }
+  drawAutoTrendlines(ctx, visible, step, toY);
+}
+
+function drawAutoTrendlines(ctx, candles, step, toY) {
+  if (candles.length < 18) return;
+  const hiPts = [], loPts = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    if (candles[i].h >= candles[i - 1].h && candles[i].h >= candles[i + 1].h) hiPts.push({ i, v: candles[i].h });
+    if (candles[i].l <= candles[i - 1].l && candles[i].l <= candles[i + 1].l) loPts.push({ i, v: candles[i].l });
+  }
+  const drawSpan = (pts, color) => {
+    if (pts.length < 2) return;
+    const a = pts[0], b = pts[pts.length - 1];
+    if (b.i === a.i) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(a.i * step + step * 0.5, toY(a.v));
+    ctx.lineTo(b.i * step + step * 0.5, toY(b.v));
+    ctx.stroke();
+    ctx.restore();
+  };
+  drawSpan(hiPts.slice(-3), 'rgba(246, 70, 93, 0.55)');
+  drawSpan(loPts.slice(-3), 'rgba(14, 203, 129, 0.55)');
 }
 
 function drawHLine(ctx, w, y, color, label) {

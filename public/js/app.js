@@ -4,11 +4,14 @@ import {
   apiJson,
   askMentorQuestion,
   checkServerHealth,
+  deltaApi,
   fetchMarketAndScan,
   getLocalGeminiKey,
+  getLocalProviders,
   isServerOnline,
   journalAction,
   setLocalGeminiKey,
+  setLocalProviders,
   testGeminiKey,
 } from './browserAi.js';
 import { svgIcon } from './icons.js';
@@ -23,6 +26,9 @@ const state = {
   analysis: null,
   visionAnalysis: null,
   chatHistory: [],
+  tvMode: false,
+  pendingDeltaOrder: null,
+  aiProvider: 'auto',
   source: 'live-binance',
   uploadedBase64: '',
   uploadedImg: null,
@@ -98,9 +104,12 @@ async function runMarketScan() {
     renderCandlestickChart(els.klineCanvas, state.candles, a);
     renderSignalVerdict(a);
 
-    // Pre-fill Risk Calculator cleanly from active setup
+    // Pre-fill Risk Calculator & Trade Ticket cleanly from active setup
     document.getElementById('calcEntry').value = a.tradeSetup.entry;
     document.getElementById('calcSl').value = a.tradeSetup.stopLoss;
+    document.getElementById('trEntry').value = a.tradeSetup.entry;
+    document.getElementById('trSl').value = a.tradeSetup.stopLoss;
+    if (state.tvMode) loadTradingViewWidget();
     updateCalc();
   } catch (err) {
     showToast(err.message);
@@ -148,7 +157,7 @@ function renderSignalVerdict(a) {
     <ul class="reasons-list">${reasonsHtml}</ul>
     <div class="advice-banner">${a.beginnerAdvice}</div>
     <div class="form-row" style="margin-top:10px;">
-      <button id="btnTakePaper" class="btn-primary" style="flex:1;">+ Paper Trade (${a.direction === 'NEUTRAL' ? (a.directionBias === 'DOWN' ? 'SHORT' : 'LONG') : a.direction})</button>
+      <button id="btnTakePaper" class="btn-primary" style="flex:1;">⚡ Trade ($1M Demo / Delta)</button>
       <button id="btnAskScannerAi" class="btn-outline">💬 AI se Poochein</button>
     </div>
   `;
@@ -158,18 +167,14 @@ function renderSignalVerdict(a) {
     sendChatToAi(`${state.symbol} (${state.interval}) par upar jayega ya neeche? Buy karu ya Sell?`, els.mentorThread);
   };
 
-  document.getElementById('btnTakePaper').onclick = async () => {
-    await journalAction({
-      action: 'open',
-      symbol: state.symbol,
-      direction: a.direction === 'SHORT' ? 'SHORT' : 'LONG',
-      entry: a.tradeSetup.entry,
-      stopLoss: a.tradeSetup.stopLoss,
-      takeProfit: a.tradeSetup.takeProfit1,
-      sizeUsd: 1000,
-    });
-    showToast('Paper Trade opened! Check Paper tab');
-    renderPaperTab();
+  document.getElementById('btnTakePaper').onclick = () => {
+    const trSym = document.getElementById('trSymbol');
+    const cleanSym = state.symbol.endsWith('USDT') ? `${state.symbol.slice(0, -4)}USD` : state.symbol;
+    if ([...trSym.options].some((o) => o.value === cleanSym)) trSym.value = cleanSym;
+    document.getElementById('trEntry').value = a.tradeSetup.entry;
+    document.getElementById('trSl').value = a.tradeSetup.stopLoss;
+    document.querySelector('#bottomNav .nav-btn[data-tab="tabPaper"]').click();
+    showToast(`${cleanSym} Ticket ready — BUY ya SELL tap karein!`);
   };
 
   const m = a.metrics;
@@ -208,6 +213,7 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
       style: document.getElementById('visionStyle').value,
       language: state.language,
       note: document.getElementById('visionNote').value.trim(),
+      provider: state.aiProvider,
       imgElement: state.uploadedImg,
     });
     renderVisionOverlay(els.visionCanvas, state.uploadedImg, res.visualOverlay);
@@ -294,7 +300,7 @@ async function sendChatToAi(qText, threadEl = els.mentorThread) {
       } : null,
       history: state.chatHistory.slice(-6),
     };
-    const res = await askMentorQuestion(q, ctx, state.language);
+    const res = await askMentorQuestion(q, ctx, state.language, state.aiProvider);
     aMsg.textContent = res.answer;
     state.chatHistory.push({ q, a: res.answer });
   } catch (err) {
@@ -313,10 +319,40 @@ function bindChatControls(inputId, btnId, quickSelector, threadEl) {
 bindChatControls('mentorInput', 'btnSendMentor', '#quickQRow .q-chip', els.mentorThread);
 bindChatControls('visionChatInput', 'btnSendVisionChat', '#visionQuickRow .q-chip', els.visionChatThread);
 
-// TAB 4: PAPER TRADING JOURNAL
+// TradingView Live Widget Toggle inside Scanner
+function loadTradingViewWidget() {
+  const frame = document.getElementById('tvWidgetFrame');
+  const tvSymMap = { NIFTY50: 'NSE:NIFTY', BANKNIFTY: 'NSE:BANKNIFTY', XAUUSD: 'OANDA:XAUUSD' };
+  const tvSym = tvSymMap[state.symbol] || `BINANCE:${state.symbol}`;
+  const tvIntMap = { '1m': '1', '5m': '5', '15m': '15', '1h': '60', '4h': '240', '1d': 'D' };
+  const tvInt = tvIntMap[state.interval] || '15';
+  frame.src = `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(tvSym)}&interval=${tvInt}&hidesidetoolbar=0&theme=dark&style=1&timezone=Asia%2FKolkata`;
+}
+
+document.getElementById('btnModePro').onclick = () => {
+  state.tvMode = false;
+  document.getElementById('btnModePro').classList.add('active');
+  document.getElementById('btnModeTv').classList.remove('active');
+  els.klineCanvas.classList.remove('hidden');
+  document.getElementById('proLegend').classList.remove('hidden');
+  document.getElementById('tvWidgetFrame').classList.add('hidden');
+};
+
+document.getElementById('btnModeTv').onclick = () => {
+  state.tvMode = true;
+  document.getElementById('btnModeTv').classList.add('active');
+  document.getElementById('btnModePro').classList.remove('active');
+  els.klineCanvas.classList.add('hidden');
+  document.getElementById('proLegend').classList.add('hidden');
+  document.getElementById('tvWidgetFrame').classList.remove('hidden');
+  loadTradingViewWidget();
+};
+
+// TAB 4: $1M DEMO TRADING & DELTA EXCHANGE EXECUTION
 async function renderPaperTab() {
   const j = await journalAction();
-  els.paperBalance.textContent = `$${Number(j.balance || 10000).toFixed(2)}`;
+  const bal = Number(j.balance ?? 1000000);
+  els.paperBalance.textContent = `$${bal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const closed = (j.trades || []).filter((t) => t.status === 'CLOSED');
   const wins = closed.filter((t) => t.pnl > 0).length;
   const winRate = closed.length ? Math.round((wins / closed.length) * 100) : 0;
@@ -328,27 +364,27 @@ async function renderPaperTab() {
 
   els.paperList.innerHTML = '';
   if (!j.trades?.length) {
-    els.paperList.innerHTML = '<div class="card muted-txt">No paper trades yet. Scanner tab par "+ Take Paper Trade" dabakar bina paisa gawaye practice karein!</div>';
+    els.paperList.innerHTML = '<div class="card muted-txt">No trades yet. Upar BUY / SELL button dabakar apna $1,000,000 Demo ya Delta Live trade lagayein!</div>';
     return;
   }
 
   j.trades.forEach((tr) => {
     const row = document.createElement('div');
     row.className = 'trade-row';
-    const livePx = tr.symbol === state.symbol && state.analysis ? state.analysis.price : tr.entry;
+    const livePx = (tr.symbol === state.symbol || tr.symbol.replace('USD', 'USDT') === state.symbol) && state.analysis ? state.analysis.price : tr.entry;
     row.innerHTML = `
       <div>
-        <strong>${tr.symbol} • ${tr.direction}</strong>
+        <strong>${tr.symbol} • ${tr.direction} ($${tr.sizeUsd})</strong>
         <div class="muted-txt">Entry ${tr.entry} | SL ${tr.stopLoss} | TP ${tr.takeProfit}</div>
       </div>
     `;
     if (tr.status === 'OPEN') {
       const clsBtn = document.createElement('button');
       clsBtn.className = 'btn-primary sm';
-      clsBtn.textContent = 'Close Now';
+      clsBtn.textContent = 'Close @ Live';
       clsBtn.onclick = async () => {
         await journalAction({ action: 'close', id: tr.id, exitPrice: livePx });
-        showToast('Paper trade closed');
+        showToast('Demo trade closed!');
         renderPaperTab();
       };
       row.appendChild(clsBtn);
@@ -362,26 +398,135 @@ async function renderPaperTab() {
   });
 }
 
+document.getElementById('trAccountMode').onchange = (e) => {
+  const isDelta = e.target.value === 'delta';
+  document.getElementById('tradeModeBadge').textContent = isDelta ? '⚡ Delta Exchange Live' : '$1M Demo Mode';
+  document.getElementById('deltaConfirmBox').classList.add('hidden');
+};
+
+async function submitInAppOrder(side) {
+  const mode = document.getElementById('trAccountMode').value;
+  const symbol = document.getElementById('trSymbol').value;
+  const orderType = document.getElementById('trOrderType').value;
+  const size = Math.max(1, Number(document.getElementById('trSize').value || 1000));
+  const entry = Number(document.getElementById('trEntry').value || state.analysis?.price || 94000);
+  const sl = Number(document.getElementById('trSl').value || (side === 'buy' ? entry * 0.985 : entry * 1.015));
+  const dist = Math.max(entry * 0.005, Math.abs(entry - sl));
+  const tp = Number((side === 'buy' ? entry + dist * 2 : entry - dist * 2).toFixed(2));
+
+  if (mode === 'demo') {
+    await journalAction({
+      action: 'open',
+      symbol,
+      direction: side === 'buy' ? 'LONG' : 'SHORT',
+      entry,
+      stopLoss: sl,
+      takeProfit: tp,
+      sizeUsd: size,
+    });
+    showToast(`$1M Demo ${side.toUpperCase()} executed!`);
+    renderPaperTab();
+    return;
+  }
+
+  state.pendingDeltaOrder = { symbol, side, size, orderType, limitPrice: orderType === 'limit_order' ? entry : undefined, confirmed: true };
+  document.getElementById('deltaConfirmText').textContent = `Confirm LIVE Delta Order: ${side.toUpperCase()} ${size} ${symbol} (${orderType === 'market_order' ? 'Market' : `Limit @ ${entry}`})?`;
+  document.getElementById('deltaConfirmBox').classList.remove('hidden');
+}
+
+document.getElementById('btnPlaceBuy').onclick = () => submitInAppOrder('buy');
+document.getElementById('btnPlaceSell').onclick = () => submitInAppOrder('sell');
+document.getElementById('btnCancelDeltaOrder').onclick = () => {
+  state.pendingDeltaOrder = null;
+  document.getElementById('deltaConfirmBox').classList.add('hidden');
+};
+document.getElementById('btnConfirmDeltaOrder').onclick = async () => {
+  if (!state.pendingDeltaOrder) return;
+  const box = document.getElementById('deltaLiveBox');
+  box.textContent = 'Placing order on Delta Exchange...';
+  try {
+    const res = await deltaApi('/api/delta/order', 'POST', state.pendingDeltaOrder);
+    document.getElementById('deltaConfirmBox').classList.add('hidden');
+    state.pendingDeltaOrder = null;
+    box.style.color = '#0ecb81';
+    box.textContent = `Delta Order Placed! ID: ${res.order?.id || 'OK'} • Status: ${res.order?.state || 'submitted'}`;
+    showToast('Delta Live Order Placed!');
+  } catch (err) {
+    box.style.color = '#f6465d';
+    box.textContent = `Delta Error: ${err.message}`;
+  }
+};
+
 document.getElementById('btnResetPaper').onclick = async () => {
   await journalAction({ action: 'reset' });
-  showToast('Paper account reset to $10,000');
+  showToast('Demo account reset to $1,000,000!');
   renderPaperTab();
 };
 
-// TAB 5: SETTINGS & CONNECTORS
+// TAB 5: DELTA EXCHANGE & MULTI-AI CONNECTORS
+async function syncDeltaAccountView() {
+  const msg = document.getElementById('deltaStatusMsg');
+  const liveBox = document.getElementById('deltaLiveBox');
+  msg.textContent = 'Syncing Delta Exchange wallet...';
+  try {
+    const acc = await deltaApi('/api/delta/account', 'GET');
+    const balTxt = (acc.balances || []).map((b) => `${b.asset_symbol || b.asset_id}: ${Number(b.available_balance || 0).toFixed(4)}`).join(' | ') || '0 USD';
+    msg.style.color = '#0ecb81';
+    msg.textContent = `Connected (${acc.env})! Wallet: ${balTxt} • Open Orders: ${(acc.openOrders || []).length}`;
+    if (liveBox) liveBox.textContent = `Delta (${acc.env}) Balance: ${balTxt}`;
+  } catch (err) {
+    msg.style.color = '#f6465d';
+    msg.textContent = err.message;
+  }
+}
+
+document.getElementById('btnSaveDelta').onclick = async () => {
+  const deltaEnv = document.getElementById('inpDeltaEnv').value;
+  const deltaApiKey = document.getElementById('inpDeltaKey').value.trim();
+  const deltaApiSecret = document.getElementById('inpDeltaSecret').value.trim();
+  const msg = document.getElementById('deltaStatusMsg');
+  if (!isServerOnline()) {
+    msg.style.color = '#f0b90b';
+    return (msg.textContent = 'Delta live API signing sirf local TradeNova server (127.0.0.1:4700) par chalti hai.');
+  }
+  await apiJson('/api/settings', {
+    method: 'POST',
+    body: JSON.stringify({ deltaEnv, ...(deltaApiKey ? { deltaApiKey } : {}), ...(deltaApiSecret ? { deltaApiSecret } : {}) }),
+  });
+  showToast('Delta Keys locally saved (0600)!');
+  syncDeltaAccountView();
+};
+document.getElementById('btnTestDelta').onclick = syncDeltaAccountView;
+
 document.getElementById('btnSaveKey').onclick = async () => {
-  const key = document.getElementById('inpGeminiKey').value.trim();
+  const geminiApiKey = document.getElementById('inpGeminiKey').value.trim();
+  const openaiApiKey = document.getElementById('inpOpenaiKey').value.trim();
+  const claudeApiKey = document.getElementById('inpClaudeKey').value.trim();
+  const aiProvider = document.getElementById('inpAiProvider').value;
   const language = document.getElementById('inpLang').value;
   state.language = language;
-  if (key) setLocalGeminiKey(key);
+  state.aiProvider = aiProvider;
+  if (geminiApiKey) setLocalGeminiKey(geminiApiKey);
+  setLocalProviders({ aiProvider, ...(openaiApiKey ? { openaiApiKey } : {}), ...(claudeApiKey ? { claudeApiKey } : {}) });
   if (isServerOnline()) {
-    const r = await apiJson('/api/settings', { method: 'POST', body: JSON.stringify({ geminiApiKey: key || undefined, language }) });
-    els.aiBadge.textContent = r.hasGeminiKey ? 'Gemini Pro Ready' : 'Keyless AI';
+    const r = await apiJson('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        aiProvider,
+        language,
+        ...(geminiApiKey ? { geminiApiKey } : {}),
+        ...(openaiApiKey ? { openaiApiKey } : {}),
+        ...(claudeApiKey ? { claudeApiKey } : {}),
+      }),
+    });
+    const anyKey = r.hasGeminiKey || r.hasOpenaiKey || r.hasClaudeKey;
+    els.aiBadge.textContent = anyKey ? `${aiProvider.toUpperCase()} AI` : 'Pixel AI v2';
   } else {
-    els.aiBadge.textContent = getLocalGeminiKey() ? 'Gemini Pro Ready' : 'Keyless AI';
+    const lp = getLocalProviders();
+    els.aiBadge.textContent = (getLocalGeminiKey() || lp.openaiApiKey || lp.claudeApiKey) ? `${aiProvider.toUpperCase()} AI` : 'Pixel AI v2';
   }
-  document.getElementById('keyStatusMsg').textContent = 'Settings saved cleanly!';
-  showToast('Saved!');
+  document.getElementById('keyStatusMsg').textContent = 'Multi-AI Settings saved cleanly!';
+  showToast('AI Settings Saved!');
 };
 
 document.getElementById('btnTestKey').onclick = async () => {
@@ -427,10 +572,12 @@ async function init() {
   });
 
   const h = await checkServerHealth();
-  if (h.hasGeminiKey || getLocalGeminiKey()) {
-    els.aiBadge.textContent = 'Gemini Pro Ready';
+  if (h.aiProvider) state.aiProvider = h.aiProvider;
+  if (h.hasGeminiKey || h.hasOpenaiKey || h.hasClaudeKey || getLocalGeminiKey()) {
+    els.aiBadge.textContent = `${(state.aiProvider || 'Pro').toUpperCase()} AI`;
     els.aiBadge.className = 'pill live';
   }
+  if (h.hasDeltaKey) syncDeltaAccountView().catch(() => {});
   updateCalc();
   appendChatBubble(els.mentorThread, 'ai', 'Namaste! Main TradeNova AI Coach hoon 👋. Poochhein: "Upar jayega ya neeche?", "Abhi Buy karu ya Sell?", ya koi bhi trading sawaal!');
   await runMarketScan();

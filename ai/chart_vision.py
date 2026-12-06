@@ -13,18 +13,23 @@ import mimetypes
 import os
 import re
 import sys
+import urllib.request
 import numpy as np
 from PIL import Image
 
 MODEL_VISION = "gemini-3.8-flash"
+MODEL_OPENAI = "gpt-4o-mini"
+MODEL_CLAUDE = "claude-sonnet-4-20250514"
 
 
 def sanitize_err(err) -> str:
     msg = str(err or "")
-    key = os.environ.get("GEMINI_API_KEY", "")
-    if key and len(key) >= 8:
-        msg = msg.replace(key, "[REDACTED_KEY]")
+    for env_k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        val = os.environ.get(env_k, "")
+        if val and len(val) >= 8:
+            msg = msg.replace(val, "[REDACTED_KEY]")
     msg = re.sub(r"AIza[0-9A-Za-z_\-]{25,}", "[REDACTED_KEY]", msg)
+    msg = re.sub(r"sk-[A-Za-z0-9_\-]{18,}", "[REDACTED_KEY]", msg)
     msg = re.sub(r"AQ\.[0-9A-Za-z_\-]{18,}", "[REDACTED_KEY]", msg)
     return re.sub(r"\s+", " ", msg).strip()[:420]
 
@@ -287,25 +292,15 @@ def analyze_screenshot_offline(image_path: str, style: str = "Intraday", languag
     }
 
 
-def analyze_screenshot_gemini(image_path: str, style: str = "Intraday", language: str = "Hinglish", extra_note: str = ""):
-    from google import genai
-    from google.genai import types
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY not set")
-
-    with open(image_path, "rb") as f:
-        b64_data = base64.b64encode(f.read()).decode("ascii")
-    mime = mimetypes.guess_type(image_path)[0] or "image/png"
-
-    prompt = f"""You are TradeNova Pro Technical Analyst coaching a beginner trader in {language}.
+def build_vision_prompt(style: str, language: str, extra_note: str) -> str:
+    return f"""You are TradeNova Pro Technical Analyst coaching a beginner trader in {language}.
 Analyze this uploaded trading chart image for {style} trading. {extra_note}
 Inspect visible candlesticks, trendlines, indicators (RSI/EMA/MACD/Volume if shown), price axis labels if readable, and market structure.
 
 Return STRICT JSON only (no markdown code fences) with this exact schema:
 {{
-  "signal": "STRONG BUY | BUY | WAIT (NO TRADE) | SELL | STRONG SELL",
+  "signal": "STRONG BUY | BUY | CALL ↗ | PUT ↘ | SELL | STRONG SELL",
+  "setupGrade": "STRONG SETUP | GOOD SETUP | CHOPPY • LOW BET ONLY",
   "directCall": "BUY / UPAR ↗ | SELL / NEECHE ↘",
   "directionBias": "UP | DOWN",
   "upChance": 65,
@@ -328,22 +323,84 @@ Return STRICT JSON only (no markdown code fences) with this exact schema:
   "checklist": ["rule 1", "rule 2", "rule 3"],
   "explanation": "clear beginner-friendly explanation in {language} explaining why this setup exists and what invalidates it"
 }}
-Note: visualOverlay Y values must be 0.12 (top of chart) to 0.85 (bottom of chart) matching vertical positions on the uploaded image. Be honest: if chart is choppy or unclear, recommend WAIT (NO TRADE)."""
+Note: visualOverlay Y values must be 0.12 (top of chart) to 0.85 (bottom of chart). Give clear honest upChance/downChance probabilities summing to 100."""
 
+
+def _read_b64(image_path: str):
+    with open(image_path, "rb") as f:
+        b64_data = base64.b64encode(f.read()).decode("ascii")
+    mime = mimetypes.guess_type(image_path)[0] or "image/png"
+    return b64_data, mime
+
+
+def _parse_json_reply(raw: str, engine_name: str):
+    m = re.search(r"\{[\s\S]*\}", raw or "")
+    if not m:
+        raise RuntimeError(f"{engine_name} returned non-JSON format")
+    return {"ok": True, "engine": engine_name, **json.loads(m.group(0))}
+
+
+def _http_post_json(url: str, headers: dict, body: dict, timeout: int = 45):
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json", **headers}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def analyze_screenshot_gemini(image_path: str, style: str = "Intraday", language: str = "Hinglish", extra_note: str = ""):
+    from google import genai
+    from google.genai import types
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY not set")
+    b64_data, mime = _read_b64(image_path)
+    prompt = build_vision_prompt(style, language, extra_note)
     client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta", timeout=60000))
     res = client.interactions.create(
         model=MODEL_VISION,
-        input=[
-            {"type": "image", "data": b64_data, "mime_type": mime},
-            {"type": "text", "text": prompt},
-        ],
+        input=[{"type": "image", "data": b64_data, "mime_type": mime}, {"type": "text", "text": prompt}],
     )
-    raw = (res.output_text or "").strip()
-    m = re.search(r"\{[\s\S]*\}", raw)
-    if not m:
-        raise RuntimeError("Gemini returned unexpected non-JSON format")
-    parsed = json.loads(m.group(0))
-    return {"ok": True, "engine": MODEL_VISION, **parsed}
+    return _parse_json_reply(res.output_text or "", MODEL_VISION)
+
+
+def analyze_screenshot_openai(image_path: str, style: str = "Intraday", language: str = "Hinglish", extra_note: str = ""):
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY not set")
+    b64_data, mime = _read_b64(image_path)
+    d = _http_post_json(
+        "https://api.openai.com/v1/chat/completions",
+        {"Authorization": f"Bearer {api_key}"},
+        {
+            "model": MODEL_OPENAI,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": build_vision_prompt(style, language, extra_note)},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_data}"}},
+            ]}],
+            "max_tokens": 900,
+        },
+    )
+    return _parse_json_reply(d["choices"][0]["message"]["content"], MODEL_OPENAI)
+
+
+def analyze_screenshot_claude(image_path: str, style: str = "Intraday", language: str = "Hinglish", extra_note: str = ""):
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("ANTHROPIC_API_KEY not set")
+    b64_data, mime = _read_b64(image_path)
+    d = _http_post_json(
+        "https://api.anthropic.com/v1/messages",
+        {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        {
+            "model": MODEL_CLAUDE,
+            "max_tokens": 900,
+            "messages": [{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64_data}},
+                {"type": "text", "text": build_vision_prompt(style, language, extra_note)},
+            ]}],
+        },
+    )
+    txt = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text")
+    return _parse_json_reply(txt, MODEL_CLAUDE)
 
 
 def cmd_test_key():
@@ -357,21 +414,29 @@ def cmd_test_key():
     return {"ok": True, "model": MODEL_VISION, "reply": (res.output_text or "OK").strip()}
 
 
-def cmd_mentor(question: str, context_json: str, language: str = "Hinglish"):
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if api_key:
+def cmd_mentor(question: str, context_json: str, language: str = "Hinglish", provider: str = "auto"):
+    prompt_txt = (
+        f"You are TradeNova AI Beginner Trading Coach answering in simple, honest {language}. "
+        "Never guarantee profits; focus on risk management, Stop-Loss, price action, and confirmation.\n"
+        f"Active chart context: {context_json}\nQuestion: {question}"
+    )
+    gem_k = os.environ.get("GEMINI_API_KEY", "").strip()
+    oai_k = os.environ.get("OPENAI_API_KEY", "").strip()
+    cld_k = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+
+    if provider in ("auto", "gemini") and gem_k:
         from google import genai
         from google.genai import types
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta", timeout=45000))
-        res = client.interactions.create(
-            model=MODEL_VISION,
-            input=(
-                f"You are TradeNova AI Beginner Trading Coach answering in simple, honest {language}. "
-                "Never guarantee profits; focus on risk management, Stop-Loss, price action, and confirmation.\n"
-                f"Active chart context: {context_json}\nQuestion: {question}"
-            ),
-        )
+        client = genai.Client(api_key=gem_k, http_options=types.HttpOptions(api_version="v1beta", timeout=45000))
+        res = client.interactions.create(model=MODEL_VISION, input=prompt_txt)
         return {"ok": True, "engine": MODEL_VISION, "answer": (res.output_text or "").strip()}
+    if provider in ("auto", "openai") and oai_k:
+        d = _http_post_json("https://api.openai.com/v1/chat/completions", {"Authorization": f"Bearer {oai_k}"}, {"model": MODEL_OPENAI, "messages": [{"role": "user", "content": prompt_txt}], "max_tokens": 500})
+        return {"ok": True, "engine": MODEL_OPENAI, "answer": d["choices"][0]["message"]["content"].strip()}
+    if provider in ("auto", "claude") and cld_k:
+        d = _http_post_json("https://api.anthropic.com/v1/messages", {"x-api-key": cld_k, "anthropic-version": "2023-06-01"}, {"model": MODEL_CLAUDE, "max_tokens": 500, "messages": [{"role": "user", "content": prompt_txt}]})
+        txt = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text").strip()
+        return {"ok": True, "engine": MODEL_CLAUDE, "answer": txt}
 
     # Offline Smart Context-Aware Beginner Mentor KB
     try:
@@ -438,29 +503,44 @@ def main():
     sub.add_parser("test-key")
     pa = sub.add_parser("analyze")
     pa.add_argument("--image", required=True)
-    pa.add_argument("--style", default="Intraday")
+    pa.add_argument("--style", default="Binary 1m")
     pa.add_argument("--language", default="Hinglish")
     pa.add_argument("--note", default="")
+    pa.add_argument("--provider", default="auto")
     pm = sub.add_parser("mentor")
     pm.add_argument("--question", required=True)
     pm.add_argument("--context", default="{}")
     pm.add_argument("--language", default="Hinglish")
+    pm.add_argument("--provider", default="auto")
 
     args = p.parse_args()
     try:
         if args.cmd == "test-key":
             out = cmd_test_key()
         elif args.cmd == "analyze":
-            if os.environ.get("GEMINI_API_KEY", "").strip():
-                try:
-                    out = analyze_screenshot_gemini(args.image, args.style, args.language, args.note)
-                except Exception as exc:
-                    out = analyze_screenshot_offline(args.image, args.style, args.language)
-                    out["warning"] = sanitize_err(exc)
-            else:
+            prov = (args.provider or "auto").lower()
+            runners = [
+                ("gemini", os.environ.get("GEMINI_API_KEY", "").strip(), analyze_screenshot_gemini),
+                ("openai", os.environ.get("OPENAI_API_KEY", "").strip(), analyze_screenshot_openai),
+                ("claude", os.environ.get("ANTHROPIC_API_KEY", "").strip(), analyze_screenshot_claude),
+            ]
+            out = None
+            last_err = ""
+            if prov != "offline":
+                for name, has_k, fn in runners:
+                    if not has_k or (prov != "auto" and prov != name):
+                        continue
+                    try:
+                        out = fn(args.image, args.style, args.language, args.note)
+                        break
+                    except Exception as exc:
+                        last_err = sanitize_err(exc)
+            if out is None:
                 out = analyze_screenshot_offline(args.image, args.style, args.language)
+                if last_err:
+                    out["warning"] = last_err
         elif args.cmd == "mentor":
-            out = cmd_mentor(args.question, args.context, args.language)
+            out = cmd_mentor(args.question, args.context, args.language, getattr(args, "provider", "auto"))
         print(json.dumps(out))
     except Exception as exc:
         print(json.dumps({"ok": False, "error": sanitize_err(exc)}))

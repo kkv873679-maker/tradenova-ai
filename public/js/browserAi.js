@@ -1,7 +1,9 @@
 import { analyzeCandlesClient, generatePracticeCandlesClient } from './engine.js';
 
 const LS_KEY = 'tradenova_gemini_key';
+const LS_PROVIDERS = 'tradenova_ai_providers';
 const LS_JOURNAL = 'tradenova_paper_journal';
+const DEMO_START = 1000000;
 const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
 export let API_BASE = isHttp && location.port === '4700' ? '' : 'http://127.0.0.1:4700';
 let serverOnline = false;
@@ -9,6 +11,19 @@ let serverOnline = false;
 export function isServerOnline() { return serverOnline; }
 export function getLocalGeminiKey() { try { return (localStorage.getItem(LS_KEY) || '').trim(); } catch { return ''; } }
 export function setLocalGeminiKey(k) { try { localStorage.setItem(LS_KEY, String(k || '').trim()); } catch {} }
+export function getLocalProviders() {
+  try { return JSON.parse(localStorage.getItem(LS_PROVIDERS) || '{}') || {}; } catch { return {}; }
+}
+export function setLocalProviders(obj) {
+  try { localStorage.setItem(LS_PROVIDERS, JSON.stringify({ ...getLocalProviders(), ...obj })); } catch {}
+}
+
+export async function deltaApi(path, method = 'GET', body = null) {
+  if (!serverOnline) {
+    throw new Error('Delta Exchange private API signing ke liye local app server (127.0.0.1:4700) chahiye.');
+  }
+  return apiJson(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+}
 
 export async function checkServerHealth() {
   const candidates = [];
@@ -86,11 +101,11 @@ export async function testGeminiKey(keyOverride = '') {
   return { ok: true, model: 'gemini-3.8-flash', reply: extractRestText(d) || 'OK' };
 }
 
-export async function analyzeChartScreenshot({ imageBase64, style, language, note, imgElement }) {
+export async function analyzeChartScreenshot({ imageBase64, style, language, note, provider = 'auto', imgElement }) {
   if (serverOnline) {
     return apiJson('/api/vision/analyze', {
       method: 'POST',
-      body: JSON.stringify({ imageBase64, style, language, note }),
+      body: JSON.stringify({ imageBase64, style, language, note, provider }),
     });
   }
   const key = getLocalGeminiKey();
@@ -244,9 +259,9 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
   };
 }
 
-export async function askMentorQuestion(question, context, language = 'Hinglish') {
+export async function askMentorQuestion(question, context, language = 'Hinglish', provider = 'auto') {
   if (serverOnline) {
-    return apiJson('/api/mentor/ask', { method: 'POST', body: JSON.stringify({ question, context, language }) });
+    return apiJson('/api/mentor/ask', { method: 'POST', body: JSON.stringify({ question, context, language, provider }) });
   }
   const key = getLocalGeminiKey();
   if (key) {
@@ -292,10 +307,16 @@ export async function journalAction(payload = null) {
     if (!payload) return apiJson('/api/journal');
     return apiJson('/api/journal', { method: 'POST', body: JSON.stringify(payload) });
   }
-  let j = { balance: 10000, trades: [] };
-  try { j = JSON.parse(localStorage.getItem(LS_JOURNAL) || 'null') || j; } catch {}
+  let j = { balance: DEMO_START, trades: [] };
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_JOURNAL) || 'null');
+    if (raw) {
+      j = raw;
+      if (j.balance === 10000 && (!j.trades || !j.trades.length)) j.balance = DEMO_START;
+    }
+  } catch {}
   if (payload?.action === 'open') {
-    j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, sizeUsd: payload.sizeUsd || 500, status: 'OPEN', pnl: 0 });
+    j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, sizeUsd: payload.sizeUsd || 1000, status: 'OPEN', pnl: 0 });
   } else if (payload?.action === 'close') {
     const tr = j.trades.find((x) => x.id === payload.id && x.status === 'OPEN');
     if (tr) {
@@ -306,7 +327,7 @@ export async function journalAction(payload = null) {
       j.balance = Number((j.balance + tr.pnl).toFixed(2));
     }
   } else if (payload?.action === 'reset') {
-    j = { balance: 10000, trades: [] };
+    j = { balance: DEMO_START, trades: [] };
   }
   try { localStorage.setItem(LS_JOURNAL, JSON.stringify(j)); } catch {}
   return j;

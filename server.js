@@ -14,6 +14,7 @@ const {
   saveSettings,
 } = require('./src/config');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('./src/indicators');
+const { fetchDeltaTicker, getDeltaAccount, normalizeDeltaSymbol, placeDeltaOrder } = require('./src/deltaExchange');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -62,10 +63,16 @@ function readJsonBody(req, maxBytes = 12 * 1024 * 1024) {
   });
 }
 
-function runPythonVision(args, apiKey = '') {
+function runPythonVision(args, creds = '') {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
-    if (apiKey) env.GEMINI_API_KEY = apiKey;
+    if (typeof creds === 'string' && creds) {
+      env.GEMINI_API_KEY = creds;
+    } else if (creds && typeof creds === 'object') {
+      if (creds.geminiApiKey) env.GEMINI_API_KEY = creds.geminiApiKey;
+      if (creds.openaiApiKey) env.OPENAI_API_KEY = creds.openaiApiKey;
+      if (creds.claudeApiKey) env.ANTHROPIC_API_KEY = creds.claudeApiKey;
+    }
     const child = spawn('python3', [path.join(AI_DIR, 'chart_vision.py'), ...args], { env });
     let stdout = '';
     let stderr = '';
@@ -120,15 +127,21 @@ async function fetchLiveKlines(symbol = 'BTCUSDT', interval = '15m', limit = 120
   };
 }
 
+const DEMO_START_BALANCE = 1000000;
+
 function readJournal() {
   try {
     if (fs.existsSync(JOURNAL_PATH)) {
-      return JSON.parse(fs.readFileSync(JOURNAL_PATH, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(JOURNAL_PATH, 'utf8'));
+      if (parsed.balance === 10000 && (!parsed.trades || !parsed.trades.length)) {
+        parsed.balance = DEMO_START_BALANCE;
+      }
+      return parsed;
     }
   } catch {
     // ignore
   }
-  return { balance: 10000, trades: [] };
+  return { balance: DEMO_START_BALANCE, trades: [] };
 }
 
 function writeJournal(data) {
@@ -155,16 +168,30 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.2',
+      version: '1.1.3',
       hasGeminiKey: Boolean(s.geminiApiKey),
+      hasOpenaiKey: Boolean(s.openaiApiKey),
+      hasClaudeKey: Boolean(s.claudeApiKey),
+      hasDeltaKey: Boolean(s.deltaApiKey && s.deltaApiSecret),
+      aiProvider: s.aiProvider,
+      deltaEnv: s.deltaEnv,
     });
   }
 
   if (pathname === '/api/settings' && req.method === 'GET') {
     const s = loadSettings();
     return sendJson(res, 200, {
+      ok: true,
       hasGeminiKey: Boolean(s.geminiApiKey),
       maskedKey: maskApiKey(s.geminiApiKey),
+      hasOpenaiKey: Boolean(s.openaiApiKey),
+      maskedOpenaiKey: maskApiKey(s.openaiApiKey),
+      hasClaudeKey: Boolean(s.claudeApiKey),
+      maskedClaudeKey: maskApiKey(s.claudeApiKey),
+      hasDeltaKey: Boolean(s.deltaApiKey && s.deltaApiSecret),
+      maskedDeltaKey: maskApiKey(s.deltaApiKey),
+      aiProvider: s.aiProvider,
+      deltaEnv: s.deltaEnv,
       defaultStyle: s.defaultStyle,
       language: s.language,
     });
@@ -177,6 +204,14 @@ async function handleApi(req, res, pathname, urlObj) {
       ok: true,
       hasGeminiKey: Boolean(saved.geminiApiKey),
       maskedKey: maskApiKey(saved.geminiApiKey),
+      hasOpenaiKey: Boolean(saved.openaiApiKey),
+      maskedOpenaiKey: maskApiKey(saved.openaiApiKey),
+      hasClaudeKey: Boolean(saved.claudeApiKey),
+      maskedClaudeKey: maskApiKey(saved.claudeApiKey),
+      hasDeltaKey: Boolean(saved.deltaApiKey && saved.deltaApiSecret),
+      maskedDeltaKey: maskApiKey(saved.deltaApiKey),
+      aiProvider: saved.aiProvider,
+      deltaEnv: saved.deltaEnv,
       defaultStyle: saved.defaultStyle,
       language: saved.language,
     });
@@ -230,11 +265,12 @@ async function handleApi(req, res, pathname, urlObj) {
         [
           'analyze',
           '--image', tmpImg,
-          '--style', String(body.style || s.defaultStyle || 'Intraday'),
+          '--style', String(body.style || s.defaultStyle || 'Binary 1m'),
           '--language', String(body.language || s.language || 'Hinglish'),
           '--note', String(body.note || ''),
+          '--provider', String(body.provider || s.aiProvider || 'auto'),
         ],
-        s.geminiApiKey
+        s
       );
       return sendJson(res, 200, result);
     } finally {
@@ -253,10 +289,44 @@ async function handleApi(req, res, pathname, urlObj) {
         '--question', q,
         '--context', JSON.stringify(body.context || {}),
         '--language', String(body.language || s.language || 'Hinglish'),
+        '--provider', String(body.provider || s.aiProvider || 'auto'),
       ],
-      s.geminiApiKey
+      s
     );
     return sendJson(res, 200, out);
+  }
+
+  if (pathname === '/api/delta/ticker' && req.method === 'GET') {
+    const sym = normalizeDeltaSymbol(urlObj.searchParams.get('symbol') || 'BTCUSD');
+    const env = urlObj.searchParams.get('env') || loadSettings().deltaEnv || 'india';
+    const ticker = await fetchDeltaTicker(env, sym);
+    return sendJson(res, 200, { ok: true, symbol: sym, env, ticker });
+  }
+
+  if (pathname === '/api/delta/account' && req.method === 'GET') {
+    const s = loadSettings();
+    const acc = await getDeltaAccount(s.deltaEnv, s.deltaApiKey, s.deltaApiSecret);
+    return sendJson(res, 200, { ok: true, ...acc });
+  }
+
+  if (pathname === '/api/delta/test' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const s = loadSettings();
+    const env = body.deltaEnv || s.deltaEnv || 'india';
+    const key = body.deltaApiKey || s.deltaApiKey;
+    const sec = body.deltaApiSecret || s.deltaApiSecret;
+    const acc = await getDeltaAccount(env, key, sec);
+    return sendJson(res, 200, { ok: true, env, balanceCount: acc.balances.length, balances: acc.balances });
+  }
+
+  if (pathname === '/api/delta/order' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    if (body.confirmed !== true) {
+      return sendJson(res, 400, { ok: false, error: 'Explicit order confirmation required before placing live Delta order.' });
+    }
+    const s = loadSettings();
+    const order = await placeDeltaOrder(body.deltaEnv || s.deltaEnv, s.deltaApiKey, s.deltaApiSecret, body);
+    return sendJson(res, 200, { ok: true, order });
   }
 
   if (pathname === '/api/journal' && req.method === 'GET') {
@@ -296,7 +366,7 @@ async function handleApi(req, res, pathname, urlObj) {
         writeJournal(j);
       }
     } else if (body.action === 'reset') {
-      j.balance = 10000;
+      j.balance = DEMO_START_BALANCE;
       j.trades = [];
       writeJournal(j);
     }

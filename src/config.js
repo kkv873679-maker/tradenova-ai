@@ -15,36 +15,45 @@ for (const d of [DATA_DIR, UPLOADS_DIR]) {
   fs.mkdirSync(d, { recursive: true });
 }
 
+const DEFAULT_SETTINGS = {
+  geminiApiKey: '',
+  openaiApiKey: '',
+  claudeApiKey: '',
+  aiProvider: 'auto',
+  deltaEnv: 'india',
+  deltaApiKey: '',
+  deltaApiSecret: '',
+  defaultStyle: 'Binary 1m',
+  language: 'Hinglish',
+};
+
 function loadSettings() {
   try {
     if (fs.existsSync(SETTINGS_PATH)) {
       const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'));
-      return {
-        geminiApiKey: typeof raw.geminiApiKey === 'string' ? raw.geminiApiKey : '',
-        defaultStyle: raw.defaultStyle || 'Intraday',
-        language: raw.language || 'Hinglish',
-      };
+      const out = { ...DEFAULT_SETTINGS };
+      Object.keys(DEFAULT_SETTINGS).forEach((k) => {
+        if (typeof raw[k] === 'string') out[k] = raw[k];
+      });
+      return out;
     }
   } catch {
     // ignore corrupt settings
   }
   return {
+    ...DEFAULT_SETTINGS,
     geminiApiKey: process.env.GEMINI_API_KEY || '',
-    defaultStyle: 'Intraday',
-    language: 'Hinglish',
+    openaiApiKey: process.env.OPENAI_API_KEY || '',
+    claudeApiKey: process.env.ANTHROPIC_API_KEY || '',
   };
 }
 
 function saveSettings(partial) {
   const cur = loadSettings();
-  const next = {
-    geminiApiKey:
-      typeof partial.geminiApiKey === 'string'
-        ? partial.geminiApiKey.trim()
-        : cur.geminiApiKey,
-    defaultStyle: partial.defaultStyle || cur.defaultStyle,
-    language: partial.language || cur.language,
-  };
+  const next = { ...cur };
+  Object.keys(DEFAULT_SETTINGS).forEach((k) => {
+    if (typeof partial[k] === 'string') next[k] = partial[k].trim();
+  });
   fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { mode: 0o600 });
   return next;
 }
