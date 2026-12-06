@@ -453,12 +453,26 @@ def cmd_mentor(question: str, context_json: str, language: str = "Hinglish", pro
     sig_val = vis.get("signal") or scn.get("signal") or "WAIT"
     rsi_val = vis.get("chartRsi") or scn.get("rsi") or 50
     flash_warn = " ⚠️ Is chart mein ek bada OTC flash-spike bhi dikha hai, isliye risk zyada hai." if vis.get("flashAnomaly") else ""
+    smc = scn.get("smc") or {}
+    smc_ev = smc.get("lastEvent") or {}
+    smc_txt = f"{smc_ev.get('type', 'Range')} ({smc_ev.get('dir', '')} @ {smc_ev.get('level', '--')})" if smc_ev else "Consolidation"
+    obs = smc.get("orderBlocks") or []
+    ob_txt = f"{'Demand OB+' if obs[-1].get('dir')=='bull' else 'Supply OB-'} [{obs[-1].get('lo')}-{obs[-1].get('hi')}]" if obs else "Support/Resistance"
+    setup = scn.get("tradeSetup") or {}
 
     if any(w in q for w in ["hi", "hello", "hey", "namaste", "kaise", "bhai", "haal"]):
         ans = (
-            f"Namaste! Main TradeNova AI hoon 👋. Abhi mere paas **{active_name}** ka data loaded hai "
-            f"(Verdict: **{d_call}**, Upar {up_ch}% vs Neeche {dn_ch}%). "
-            "Aap poochh sakte hain: *'Abhi buy karu ya sell?'*, *'Upar jayega ya neeche?'*, *'Kitna paisa lagau?'* ya koi bhi chart sawaal!"
+            f"Namaste! Main TradeNova Smart Money AI hoon 👋. Abhi mere paas **{active_name}** ka data loaded hai "
+            f"(Verdict: **{d_call}**, Upar {up_ch}% vs Neeche {dn_ch}%, SMC: {smc_txt}). "
+            "Poochh sakte hain: *'Sabse best trade kya ho sakta hai?'*, *'Abhi buy karu ya sell?'*, *'Kitna paisa lagau?'*!"
+        )
+    elif any(w in q for w in ["best", "poora", "pura", "sabse", "kya ho sakta", "setup"]):
+        ans = (
+            f"**{active_name} — Sabse Best Safe Setup Breakdown:**\n"
+            f"• **Direction:** {d_call} ({up_ch}% Upar / {dn_ch}% Neeche)\n"
+            f"• **Smart Money (SMC):** {smc_txt} | Active Zone: {ob_txt}\n"
+            f"• **Entry:** {setup.get('entry', 'Confirmation Close')} | **SL:** {setup.get('stopLoss', 'Swing ke bahar')} | **Targets:** {setup.get('takeProfit1', '1:1.5')} / {setup.get('takeProfit2', '1:2.5')}\n"
+            f"• **Safety Rule:** Max **1%–2% risk** per trade; {flash_warn or 'candle close confirm hone par hi entry lein.'}"
         )
     elif any(w in q for w in ["upar", "niche", "neeche", "up", "down", "buy", "sell", "call", "put", "trade", "karu", "lu", "batao", "direction"]):
         lean_word = "UPAR (BUY / CALL)" if int(up_ch) >= 50 else "NEECHE (SELL / PUT)"

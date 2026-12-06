@@ -31,6 +31,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 
 public class MainActivity extends Activity {
@@ -202,6 +203,52 @@ public class MainActivity extends Activity {
                     try (OutputStream os = conn.getOutputStream()) {
                         os.write(bodyStr.getBytes(StandardCharsets.UTF_8));
                     }
+                }
+                int code = conn.getResponseCode();
+                InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                }
+                conn.disconnect();
+                return new JSONObject().put("status", code).put("body", sb.toString()).toString();
+            } catch (Exception e) {
+                try {
+                    return new JSONObject().put("status", 500).put("body", "{\"error\":{\"message\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}").toString();
+                } catch (Exception ignored) {
+                    return "{\"status\":500,\"body\":\"{}\"}";
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String aiPost(String urlStr, String headersJson, String bodyStr) {
+            try {
+                if (urlStr == null || (!urlStr.startsWith("https://generativelanguage.googleapis.com/")
+                        && !urlStr.startsWith("https://api.openai.com/")
+                        && !urlStr.startsWith("https://api.anthropic.com/"))) {
+                    return new JSONObject().put("status", 403).put("body", "{\"error\":{\"message\":\"blocked_ai_host\"}}").toString();
+                }
+                HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(25000);
+                conn.setReadTimeout(45000);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Accept", "application/json");
+                if (headersJson != null && !headersJson.isEmpty()) {
+                    JSONObject hj = new JSONObject(headersJson);
+                    Iterator<String> keys = hj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        conn.setRequestProperty(k, hj.optString(k, ""));
+                    }
+                }
+                conn.setDoOutput(true);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write((bodyStr == null ? "{}" : bodyStr).getBytes(StandardCharsets.UTF_8));
                 }
                 int code = conn.getResponseCode();
                 InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();

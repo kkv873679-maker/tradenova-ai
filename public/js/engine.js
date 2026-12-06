@@ -105,6 +105,43 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
   const volRatio = avgVol > 0 ? Number((lastVol / avgVol).toFixed(2)) : 1.0;
   if (volRatio >= 1.3) score += last.c >= last.o ? 5 : -5;
 
+  // Smart Money Concepts (BOS/CHoCH + Order Blocks + Untouched FVG + Liquidity Sweep)
+  const smEvents = [];
+  let smTrend = 0, lastHi = null, lastLo = null, usedHi = -1, usedLo = -1;
+  for (let i = 4; i < candles.length; i++) {
+    const p = i - 2;
+    if (candles[p].h >= candles[p - 1].h && candles[p].h >= candles[p - 2].h && candles[p].h >= candles[p + 1].h && candles[p].h >= candles[p + 2].h) lastHi = { idx: p, price: candles[p].h };
+    if (candles[p].l <= candles[p - 1].l && candles[p].l <= candles[p - 2].l && candles[p].l <= candles[p + 1].l && candles[p].l <= candles[p + 2].l) lastLo = { idx: p, price: candles[p].l };
+    const c = candles[i].c;
+    if (lastHi && c > lastHi.price && usedHi !== lastHi.idx) { smEvents.push({ i, type: smTrend < 0 ? 'CHoCH' : 'BOS', dir: 'bull', level: fmtPrice(lastHi.price) }); smTrend = 1; usedHi = lastHi.idx; }
+    else if (lastLo && c < lastLo.price && usedLo !== lastLo.idx) { smEvents.push({ i, type: smTrend > 0 ? 'CHoCH' : 'BOS', dir: 'bear', level: fmtPrice(lastLo.price) }); smTrend = -1; usedLo = lastLo.idx; }
+  }
+  const orderBlocks = [];
+  smEvents.slice(-8).forEach((ev) => {
+    const isB = ev.dir === 'bull';
+    for (let m = ev.i - 1; m >= Math.max(0, ev.i - 14); m--) {
+      if (isB ? candles[m].c < candles[m].o : candles[m].c > candles[m].o) {
+        const lo = candles[m].l, hi = candles[m].h;
+        if (!candles.slice(ev.i + 1).some((x) => (isB ? x.c < lo : x.c > hi))) {
+          orderBlocks.push({ dir: isB ? 'bull' : 'bear', lo: fmtPrice(lo), hi: fmtPrice(hi), label: `${ev.type} OB` });
+        }
+        break;
+      }
+    }
+  });
+  const fvgs = [];
+  for (let i = Math.max(2, candles.length - 32); i < candles.length; i++) {
+    const a = candles[i - 2], c = candles[i];
+    if (c.l > a.h && !candles.slice(i + 1).some((x) => x.l <= a.h)) fvgs.push({ type: 'Bullish FVG', dir: 'bull', low: fmtPrice(a.h), high: fmtPrice(c.l) });
+    else if (c.h < a.l && !candles.slice(i + 1).some((x) => x.h >= a.l)) fvgs.push({ type: 'Bearish FVG', dir: 'bear', low: fmtPrice(c.h), high: fmtPrice(a.l) });
+  }
+  const lastEvent = smEvents[smEvents.length - 1] || null;
+  if (lastEvent) {
+    score += lastEvent.dir === 'bull' ? 7 : -7;
+    reasonsHi.push(`Smart Money ${lastEvent.type} (${lastEvent.dir === 'bull' ? 'Bullish' : 'Bearish'} @ ${lastEvent.level}) bana.`);
+  }
+  const smc = { bias: smTrend > 0 ? 'BULLISH' : smTrend < 0 ? 'BEARISH' : 'NEUTRAL', lastEvent, orderBlocks: orderBlocks.slice(-3), fvgs: fvgs.slice(-3) };
+
   score = Math.max(5, Math.min(96, Math.round(score)));
   const isBull = score >= 60, isBear = score <= 40;
   const signal = score >= 74 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 26 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
@@ -133,6 +170,7 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
     confidence,
     metrics: { ema9: fmtPrice(e9), ema21: fmtPrice(e21), ema50: fmtPrice(e50), volRatio, rsi14: Number(rsiNow.toFixed(1)), macdHist: Number(histNow.toFixed(4)), atr14: fmtPrice(atr), support: fmtPrice(nearestSup), resistance: fmtPrice(nearestRes) },
     patterns,
+    smc,
     series: { ema9, ema21, ema50 },
     tradeSetup: { entry: fmtPrice(price), stopLoss: fmtPrice(sl), takeProfit1: fmtPrice(tp1), takeProfit2: fmtPrice(tp2), riskReward: '1 : 2.5' },
     reasonsHi,

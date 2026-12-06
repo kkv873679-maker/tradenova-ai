@@ -134,15 +134,87 @@ function detectSupportResistance(candles) {
   return { nearestRes, nearestSup, swingHighs: highs.slice(-4), swingLows: lows.slice(-4) };
 }
 
-function detectSmartMoneyFvg(candles) {
-  const fvgs = [];
-  for (let i = Math.max(2, candles.length - 30); i < candles.length; i++) {
-    const a = candles[i - 2];
-    const c = candles[i];
-    if (c.l > a.h) fvgs.push({ type: 'Bullish FVG', low: a.h, high: c.l, idx: i - 1 });
-    else if (c.h < a.l) fvgs.push({ type: 'Bearish FVG', low: c.h, high: a.l, idx: i - 1 });
+function analyzeSmartMoney(candles, fmtFn) {
+  const n = 2;
+  const events = [];
+  let trend = 0;
+  let lastHi = null;
+  let lastLo = null;
+  let usedHiIdx = -1;
+  let usedLoIdx = -1;
+
+  for (let i = n * 2; i < candles.length; i++) {
+    const p = i - n;
+    let isHi = true, isLo = true;
+    for (let k = p - n; k <= p + n; k++) {
+      if (candles[k].h > candles[p].h) isHi = false;
+      if (candles[k].l < candles[p].l) isLo = false;
+    }
+    if (isHi) lastHi = { idx: p, price: candles[p].h };
+    if (isLo) lastLo = { idx: p, price: candles[p].l };
+    const c = candles[i].c;
+    if (lastHi && c > lastHi.price && usedHiIdx !== lastHi.idx) {
+      events.push({ i, type: trend < 0 ? 'CHoCH' : 'BOS', dir: 'bull', level: fmtFn(lastHi.price) });
+      trend = 1;
+      usedHiIdx = lastHi.idx;
+    } else if (lastLo && c < lastLo.price && usedLoIdx !== lastLo.idx) {
+      events.push({ i, type: trend > 0 ? 'CHoCH' : 'BOS', dir: 'bear', level: fmtFn(lastLo.price) });
+      trend = -1;
+      usedLoIdx = lastLo.idx;
+    }
   }
-  return fvgs.slice(-4);
+
+  // Active unbroken Order Blocks (last opposite candle before BOS/CHoCH)
+  const orderBlocks = [];
+  events.slice(-8).forEach((ev) => {
+    const isBull = ev.dir === 'bull';
+    for (let m = ev.i - 1; m >= Math.max(0, ev.i - 14); m--) {
+      if (isBull ? candles[m].c < candles[m].o : candles[m].c > candles[m].o) {
+        const lo = candles[m].l, hi = candles[m].h;
+        let broken = false;
+        for (let f = ev.i + 1; f < candles.length; f++) {
+          if (isBull ? candles[f].c < lo : candles[f].c > hi) { broken = true; break; }
+        }
+        if (!broken) orderBlocks.push({ dir: isBull ? 'bull' : 'bear', lo: fmtFn(lo), hi: fmtFn(hi), label: `${ev.type} OB` });
+        break;
+      }
+    }
+  });
+
+  // Untouched / Unfilled 3-candle FVG
+  const fvgs = [];
+  for (let i = Math.max(2, candles.length - 36); i < candles.length; i++) {
+    const a = candles[i - 2], c = candles[i];
+    if (c.l > a.h) {
+      const filled = candles.slice(i + 1).some((x) => x.l <= a.h);
+      if (!filled) fvgs.push({ type: 'Bullish FVG', dir: 'bull', low: fmtFn(a.h), high: fmtFn(c.l), idx: i - 1 });
+    } else if (c.h < a.l) {
+      const filled = candles.slice(i + 1).some((x) => x.h >= a.l);
+      if (!filled) fvgs.push({ type: 'Bearish FVG', dir: 'bear', low: fmtFn(c.h), high: fmtFn(a.l), idx: i - 1 });
+    }
+  }
+
+  // Liquidity Sweep in last 6 bars vs preceding 24 bars
+  const prevSlice = candles.slice(-30, -6);
+  const recentBars = candles.slice(-6);
+  let sweep = null;
+  if (prevSlice.length >= 6) {
+    const prevHi = Math.max(...prevSlice.map((x) => x.h));
+    const prevLo = Math.min(...prevSlice.map((x) => x.l));
+    const recHi = Math.max(...recentBars.map((x) => x.h));
+    const recLo = Math.min(...recentBars.map((x) => x.l));
+    const curClose = candles[candles.length - 1].c;
+    if (recHi > prevHi && curClose < prevHi) sweep = { dir: 'bear', label: `Bearish Liquidity Sweep (> ${fmtFn(prevHi)})` };
+    else if (recLo < prevLo && curClose > prevLo) sweep = { dir: 'bull', label: `Bullish Liquidity Sweep (< ${fmtFn(prevLo)})` };
+  }
+
+  return {
+    bias: trend > 0 ? 'BULLISH' : trend < 0 ? 'BEARISH' : 'NEUTRAL',
+    lastEvent: events.length ? events[events.length - 1] : null,
+    orderBlocks: orderBlocks.slice(-3),
+    fvgs: fvgs.slice(-3),
+    sweep,
+  };
 }
 
 function fmtPrice(v) {
@@ -169,7 +241,8 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
   const atr = atrLast(candles, 14);
   const patterns = detectPatterns(candles);
   const sr = detectSupportResistance(candles);
-  const fvgs = detectSmartMoneyFvg(candles);
+  const smc = analyzeSmartMoney(candles, fmtPrice);
+  const fvgs = smc.fvgs;
 
   const e9 = ema9[ema9.length - 1];
   const e21 = ema21[ema21.length - 1];
@@ -256,7 +329,27 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
   const vwap = vv > 0 ? pv / vv : price;
   score += price >= vwap ? 4 : -4;
 
-  // 6. Proximity to Support / Resistance
+  // 6. Smart Money (BOS/CHoCH, Order Block, Sweep)
+  if (smc.lastEvent) {
+    if (smc.lastEvent.dir === 'bull') {
+      score += 7;
+      reasonsHi.push(`Smart Money ${smc.lastEvent.type} Bullish breakout (${smc.lastEvent.level}) confirm hua.`);
+    } else {
+      score -= 7;
+      reasonsHi.push(`Smart Money ${smc.lastEvent.type} Bearish break (${smc.lastEvent.level}) bana hai.`);
+    }
+  }
+  if (smc.sweep) {
+    score += smc.sweep.dir === 'bull' ? 8 : -8;
+    reasonsHi.push(`${smc.sweep.label} — smart money trap/reversal sign.`);
+  }
+  const nearOb = smc.orderBlocks.find((ob) => price >= ob.lo - atr * 0.6 && price <= ob.hi + atr * 0.6);
+  if (nearOb) {
+    score += nearOb.dir === 'bull' ? 6 : -6;
+    reasonsHi.push(`Price active ${nearOb.dir === 'bull' ? 'Demand' : 'Supply'} Order Block (${nearOb.lo}-${nearOb.hi}) ke andar hai.`);
+  }
+
+  // 7. Proximity to Support / Resistance
   if (Math.abs(price - sr.nearestSup) <= atr * 1.1) {
     score += 6;
     reasonsHi.push(`Price major Support (${fmtPrice(sr.nearestSup)}) ke bilkul paas hai.`);
@@ -321,6 +414,7 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
     },
     patterns,
     fvgs,
+    smc,
     series: { ema9, ema21, ema50, bbUpper: bb.upper, bbLower: bb.lower, rsi },
     tradeSetup: {
       entry: fmtPrice(price),

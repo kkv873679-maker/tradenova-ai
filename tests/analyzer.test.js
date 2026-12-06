@@ -26,9 +26,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.5');
+  assert.equal(data.version, '1.1.6');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.5`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.6`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -48,6 +48,8 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   assert.ok(['STRONG SETUP', 'GOOD SETUP', 'CHOPPY • LOW RISK ONLY'].includes(analysis.setupGrade));
   assert.equal(typeof analysis.metrics.volRatio, 'number');
   assert.ok(/BUY|SELL/.test(analysis.directCall));
+  assert.ok(analysis.smc && ['BULLISH', 'BEARISH', 'NEUTRAL'].includes(analysis.smc.bias));
+  assert.ok(Array.isArray(analysis.smc.orderBlocks) && Array.isArray(analysis.smc.fvgs));
   assert.equal(analysis.upChance + analysis.downChance, 100);
   assert.ok(analysis.tradeSetup.stopLoss > 0 && analysis.tradeSetup.takeProfit1 > 0);
 });

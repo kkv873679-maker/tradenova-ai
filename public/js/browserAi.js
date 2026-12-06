@@ -208,6 +208,19 @@ export async function testGeminiKey(keyOverride = '') {
   return { ok: true, model: 'gemini-3.8-flash', reply: extractRestText(d) || 'OK' };
 }
 
+async function aiPostJson(url, headers, bodyObj) {
+  const bodyStr = JSON.stringify(bodyObj);
+  if (typeof globalThis.TradeNovaNative?.aiPost === 'function') {
+    const raw = JSON.parse(globalThis.TradeNovaNative.aiPost(url, JSON.stringify(headers), bodyStr));
+    let d = {};
+    try { d = JSON.parse(raw.body || '{}'); } catch {}
+    return { ok: raw.status >= 200 && raw.status < 300, status: raw.status, d };
+  }
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: bodyStr });
+  const d = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, d };
+}
+
 export async function analyzeChartScreenshot({ imageBase64, style, language, note, provider = 'auto', imgElement }) {
   if (serverOnline) {
     return apiJson('/api/vision/analyze', {
@@ -215,26 +228,46 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
       body: JSON.stringify({ imageBase64, style, language, note, provider }),
     });
   }
-  const key = getLocalGeminiKey();
-  if (key) {
-    const pureB64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
-    const mime = (/^data:([^;]+);/.exec(imageBase64) || [])[1] || 'image/png';
-    const prompt = `You are TradeNova Pro Analyst coaching a beginner in ${language} for ${style} trading. ${note || ''} Return STRICT JSON only: {"signal":"STRONG BUY|BUY|WAIT (NO TRADE)|SELL|STRONG SELL","directCall":"BUY / UPAR ↗|SELL / NEECHE ↘","directionBias":"UP|DOWN","upChance":65,"downChance":35,"confidence":75,"trend":"...","patterns":["..."],"entryZone":"...","stopLoss":"...","takeProfit1":"...","takeProfit2":"...","riskReward":"1 : 2.0","visualOverlay":{"entryY":0.5,"slY":0.62,"tpY":0.3,"resY":0.24,"supY":0.72},"checklist":["..."],"explanation":"..."}`;
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
-      body: JSON.stringify({
-        model: 'gemini-3.8-flash',
-        input: [
-          { type: 'image', data: pureB64, mime_type: mime },
-          { type: 'text', text: prompt },
-        ],
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    const raw = extractRestText(d);
-    const m = raw.match(/\{[\s\S]*\}/);
-    if (res.ok && m) return { ok: true, engine: 'gemini-3.8-flash', ...JSON.parse(m[0]) };
+  const lp = getLocalProviders();
+  const prov = (provider || lp.aiProvider || 'auto').toLowerCase();
+  const gemK = getLocalGeminiKey(), oaiK = (lp.openaiApiKey || '').trim(), cldK = (lp.claudeApiKey || '').trim();
+  const pureB64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+  const mime = (/^data:([^;]+);/.exec(imageBase64) || [])[1] || 'image/png';
+  const prompt = `You are TradeNova Pro Analyst coaching a beginner in ${language} for ${style} trading. ${note || ''} Return STRICT JSON only: {"signal":"STRONG BUY|BUY|CALL ↗|PUT ↘|SELL|STRONG SELL","setupGrade":"STRONG SETUP|GOOD SETUP|CHOPPY • LOW BET ONLY","directCall":"BUY / UPAR ↗|SELL / NEECHE ↘","directionBias":"UP|DOWN","upChance":65,"downChance":35,"confidence":75,"trend":"...","patterns":["..."],"entryZone":"...","stopLoss":"...","takeProfit1":"...","takeProfit2":"...","riskReward":"1 : 2.0","visualOverlay":{"entryY":0.5,"slY":0.62,"tpY":0.3,"resY":0.24,"supY":0.72},"checklist":["..."],"explanation":"..."}`;
+
+  if (prov !== 'offline') {
+    if ((prov === 'auto' || prov === 'claude') && cldK) {
+      try {
+        const { ok, d } = await aiPostJson('https://api.anthropic.com/v1/messages', { 'x-api-key': cldK, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, {
+          model: 'claude-sonnet-4-20250514', max_tokens: 900,
+          messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mime, data: pureB64 } }, { type: 'text', text: prompt }] }],
+        });
+        const txt = (d?.content || []).map((c) => c.text || '').join('');
+        const m = txt.match(/\{[\s\S]*\}/);
+        if (ok && m) return { ok: true, engine: 'claude-sonnet-4-20250514', ...JSON.parse(m[0]) };
+      } catch {}
+    }
+    if ((prov === 'auto' || prov === 'openai') && oaiK) {
+      try {
+        const { ok, d } = await aiPostJson('https://api.openai.com/v1/chat/completions', { Authorization: `Bearer ${oaiK}` }, {
+          model: 'gpt-4o-mini', max_tokens: 900,
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: `data:${mime};base64,${pureB64}` } }] }],
+        });
+        const txt = d?.choices?.[0]?.message?.content || '';
+        const m = txt.match(/\{[\s\S]*\}/);
+        if (ok && m) return { ok: true, engine: 'gpt-4o-mini', ...JSON.parse(m[0]) };
+      } catch {}
+    }
+    if ((prov === 'auto' || prov === 'gemini') && gemK) {
+      try {
+        const { ok, d } = await aiPostJson('https://generativelanguage.googleapis.com/v1beta/interactions', { 'x-goog-api-key': gemK, 'Api-Revision': '2026-05-20' }, {
+          model: 'gemini-3.8-flash', input: [{ type: 'image', data: pureB64, mime_type: mime }, { type: 'text', text: prompt }],
+        });
+        const raw = extractRestText(d);
+        const m = raw.match(/\{[\s\S]*\}/);
+        if (ok && m) return { ok: true, engine: 'gemini-3.8-flash', ...JSON.parse(m[0]) };
+      } catch {}
+    }
   }
 
   // Browser Pixel-to-Candle Reconstructor Fallback (zero API key needed)
@@ -370,19 +403,39 @@ export async function askMentorQuestion(question, context, language = 'Hinglish'
   if (serverOnline) {
     return apiJson('/api/mentor/ask', { method: 'POST', body: JSON.stringify({ question, context, language, provider }) });
   }
-  const key = getLocalGeminiKey();
-  if (key) {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
-      body: JSON.stringify({
-        model: 'gemini-3.8-flash',
-        input: [{ type: 'text', text: `Reply concisely in honest ${language} as a trading mentor (never guarantee profit). Context: ${JSON.stringify(context)}. Question: ${question}` }],
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    const txt = extractRestText(d);
-    if (res.ok && txt) return { ok: true, engine: 'gemini-3.8-flash', answer: txt };
+  const lp = getLocalProviders();
+  const prov = (provider || lp.aiProvider || 'auto').toLowerCase();
+  const gemK = getLocalGeminiKey(), oaiK = (lp.openaiApiKey || '').trim(), cldK = (lp.claudeApiKey || '').trim();
+  const promptTxt = `Reply concisely in honest ${language} as a trading mentor + Smart Money Concepts coach (never guarantee profit). Include BOS/CHoCH, Order Blocks, Entry, Stop-Loss & Risk if present in context.\nContext: ${JSON.stringify(context)}\nQuestion: ${question}`;
+
+  if (prov !== 'offline') {
+    if ((prov === 'auto' || prov === 'claude') && cldK) {
+      try {
+        const { ok, d } = await aiPostJson('https://api.anthropic.com/v1/messages', { 'x-api-key': cldK, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, {
+          model: 'claude-sonnet-4-20250514', max_tokens: 550, messages: [{ role: 'user', content: promptTxt }],
+        });
+        const txt = (d?.content || []).map((c) => c.text || '').join('').trim();
+        if (ok && txt) return { ok: true, engine: 'claude-sonnet-4-20250514', answer: txt };
+      } catch {}
+    }
+    if ((prov === 'auto' || prov === 'openai') && oaiK) {
+      try {
+        const { ok, d } = await aiPostJson('https://api.openai.com/v1/chat/completions', { Authorization: `Bearer ${oaiK}` }, {
+          model: 'gpt-4o-mini', max_tokens: 550, messages: [{ role: 'user', content: promptTxt }],
+        });
+        const txt = (d?.choices?.[0]?.message?.content || '').trim();
+        if (ok && txt) return { ok: true, engine: 'gpt-4o-mini', answer: txt };
+      } catch {}
+    }
+    if ((prov === 'auto' || prov === 'gemini') && gemK) {
+      try {
+        const { ok, d } = await aiPostJson('https://generativelanguage.googleapis.com/v1beta/interactions', { 'x-goog-api-key': gemK, 'Api-Revision': '2026-05-20' }, {
+          model: 'gemini-3.8-flash', input: [{ type: 'text', text: promptTxt }],
+        });
+        const txt = extractRestText(d);
+        if (ok && txt) return { ok: true, engine: 'gemini-3.8-flash', answer: txt };
+      } catch {}
+    }
   }
   const vis = context?.vision || null;
   const scn = context?.scanner || context || {};
@@ -391,22 +444,27 @@ export async function askMentorQuestion(question, context, language = 'Hinglish'
   const upCh = vis?.upChance ?? scn.upChance ?? 52;
   const dnCh = vis?.downChance ?? scn.downChance ?? (100 - upCh);
   const rsiVal = vis?.chartRsi ?? scn.rsi ?? 50;
+  const smcEv = scn?.smc?.lastEvent ? `${scn.smc.lastEvent.type} (${scn.smc.lastEvent.dir} @ ${scn.smc.lastEvent.level})` : 'Consolidation';
+  const obTxt = (scn?.smc?.orderBlocks || []).slice(-1).map((o) => `${o.dir === 'bull' ? 'Demand OB+' : 'Supply OB-'} [${o.lo}-${o.hi}]`).join('') || 'Support/Resistance';
+  const setup = scn?.tradeSetup || {};
   const q = question.toLowerCase();
   let answer;
   if (/^(hi|hello|hey|namaste|bhai)|kaise ho|kya haal/.test(q)) {
-    answer = `Namaste! Main TradeNova AI hoon 👋. Abhi ${activeName} loaded hai (Verdict: ${dCall}, Upar ${upCh}% vs Neeche ${dnCh}%). Poochho: "Upar jayega ya neeche?" ya "Kitna paisa lagau?"`;
+    answer = `Namaste! Main TradeNova Smart Money AI hoon 👋. Abhi ${activeName} par ${dCall} (${upCh}% Upar vs ${dnCh}% Neeche, SMC: ${smcEv}) active hai. Poochho: "Sabse best trade kya ho sakta hai?"`;
+  } else if (/best|poora|pura|sabse|kya ho sakta|setup/.test(q)) {
+    answer = `${activeName} — Sabse Best Safe Setup Plan:\n• Direction: ${dCall} (${upCh}% Upar / ${dnCh}% Neeche)\n• Smart Money Structure: ${smcEv} | Key Zone: ${obTxt}\n• Entry: ${setup.entry || 'Candle Close'} | SL: ${setup.stopLoss || 'Swing bahar'} | Target: ${setup.takeProfit1 || '1:1.5'} / ${setup.takeProfit2 || '1:2.5'}\n• Risk Rule: Max 1%–2% capital; zabardasti bina confirmation trade na lein!`;
   } else if (/upar|niche|neeche|buy|sell|call|put|direction|karu|lu|batao/.test(q)) {
-    answer = `${activeName} par abhi lean ${upCh >= 50 ? 'UPAR (BUY / CALL)' : 'NEECHE (SELL / PUT)'} ka hai (${upCh}% Upar vs ${dnCh}% Neeche, RSI ${rsiVal}). Next candle close confirm hone par chhote risk (1%-2%) se entry dekh sakte hain.${vis?.flashAnomaly ? ' ⚠️ OTC flash spike dikha hai — extra careful rahein!' : ''}`;
+    answer = `${activeName} par abhi lean ${upCh >= 50 ? 'UPAR (BUY / CALL)' : 'NEECHE (SELL / PUT)'} ka hai (${upCh}% Upar vs ${dnCh}% Neeche, RSI ${rsiVal}, SMC ${smcEv}). Next candle close + ${obTxt} confirm hone par max 1%-2% risk se trade lein.${vis?.flashAnomaly ? ' ⚠️ OTC flash spike dikha — extra careful rahein!' : ''}`;
   } else if (/kitna|paisa|amount|capital|invest|lot|qty/.test(q)) {
-    answer = 'Max 1%–2% Rule follow karein: ₹10,000 account par ek trade mein sirf ₹100–₹200 risk (ya 1m binary par ₹20–₹50). Loss recover karne ke liye kabhi double (Martingale) mat lagayein.';
+    answer = 'Max 1%–2% Rule follow karein: Demo $1M par $1,000–$5,000 test karein, aur real capital ka sirf 1%–2% risk lein. Loss recover karne ke liye kabhi Martingale (double) mat lagayein.';
   } else if (/stop|sl|loss/.test(q)) {
-    answer = 'Stop-Loss (SL) hamesha swing low/high ke just bahar lagayein aur max 1%-2% risk per trade rakhein.';
-  } else if (/breakout|fake/.test(q)) {
-    answer = 'Fake breakout se bachne ke liye candle close + volume check karein, aur retest entry lein.';
+    answer = `Stop-Loss (SL) hamesha Order Block (${obTxt}) ya nearest swing low/high ke bahar lagayein (${setup.stopLoss || 'Swing outside'}).`;
+  } else if (/breakout|fake|smc|order block|fvg/.test(q)) {
+    answer = `Active Smart Money reading: ${smcEv}, ${obTxt}. Fake breakout se bachne ke liye candle close + Liquidity Sweep ke baad hi entry lein!`;
   } else {
-    answer = `${activeName}: ${dCall} (${upCh}% Upar / ${dnCh}% Neeche, RSI ${rsiVal}). Aap poochh sakte hain: "Upar jayega ya neeche?", "Kitna amount lagau?", ya "SL kahan rakhu?".`;
+    answer = `${activeName}: ${dCall} (${upCh}% Upar / ${dnCh}% Neeche, SMC: ${smcEv}, RSI ${rsiVal}). Poochhein: "Sabse best trade kya ho sakta hai?", "Upar jayega ya neeche?", ya Claude API Key Connect tab mein daalein!`;
   }
-  return { ok: true, engine: 'offline-mentor', answer };
+  return { ok: true, engine: 'smart-money-mentor', answer };
 }
 
 export async function journalAction(payload = null) {
