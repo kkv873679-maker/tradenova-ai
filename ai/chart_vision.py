@@ -30,48 +30,78 @@ def sanitize_err(err) -> str:
 
 
 def extract_candles_from_roi(bull_mask, bear_mask, rh: int, rw: int):
-    """Reconstruct individual candlesticks left-to-right from green/red pixel masks."""
+    """Reconstruct candlesticks left-to-right separating Body (high density) vs Wicks (thin px)."""
     col_bull = np.sum(bull_mask, axis=0)
     col_bear = np.sum(bear_mask, axis=0)
-    active = (col_bull + col_bear) >= 3
+    col_tot = col_bull + col_bear
+    active = col_tot >= 2
 
     candles = []
+    max_w = max(5, rw // 24)
     x = 0
     while x < rw:
         if not active[x]:
             x += 1
             continue
         x_start = x
-        while x < rw and active[x] and (x - x_start) < max(6, rw // 25):
+        peak = int(col_tot[x])
+        while x < rw and active[x] and (x - x_start) < max_w:
+            if col_tot[x] > peak:
+                peak = int(col_tot[x])
+            # Split adjacent candles if density dips sharply to thin wick/gap
+            if (x - x_start) >= 2 and col_tot[x] < max(2, peak * 0.28) and x + 1 < rw and col_tot[x + 1] >= col_tot[x]:
+                x += 1
+                break
             x += 1
         seg_b = bull_mask[:, x_start:x]
         seg_r = bear_mask[:, x_start:x]
+        seg_w = max(1, x - x_start)
         b_cnt = int(np.sum(seg_b))
         r_cnt = int(np.sum(seg_r))
         is_bull = b_cnt >= r_cnt
-        ys = np.where((seg_b | seg_r).any(axis=1))[0]
+        comb = seg_b | seg_r
+        row_cnt = np.sum(comb, axis=1)
+        ys = np.where(row_cnt > 0)[0]
         if len(ys) == 0:
             continue
-        top_y = float(ys[0])
-        bot_y = float(ys[-1])
-        # Normalized price (top=100, bottom=0)
+        top_y, bot_y = float(ys[0]), float(ys[-1])
         high_p = 100.0 * (1.0 - top_y / float(rh))
         low_p = 100.0 * (1.0 - bot_y / float(rh))
-        mid_span = max(0.8, (high_p - low_p) * 0.65)
-        mid_p = (high_p + low_p) * 0.5
-        o_p = mid_p - mid_span * 0.5 if is_bull else mid_p + mid_span * 0.5
-        c_p = mid_p + mid_span * 0.5 if is_bull else mid_p - mid_span * 0.5
+
+        # Body = rows where >=45% of candle columns are lit (wicks are thinner)
+        body_ys = np.where(row_cnt >= max(1, int(np.ceil(seg_w * 0.45))))[0]
+        b_top_y = float(body_ys[0]) if len(body_ys) else top_y + (bot_y - top_y) * 0.18
+        b_bot_y = float(body_ys[-1]) if len(body_ys) else bot_y - (bot_y - top_y) * 0.18
+        b_high_p = 100.0 * (1.0 - b_top_y / float(rh))
+        b_low_p = 100.0 * (1.0 - b_bot_y / float(rh))
+        o_p = b_low_p if is_bull else b_high_p
+        c_p = b_high_p if is_bull else b_low_p
+
+        body_sz = max(0.3, abs(c_p - o_p))
+        u_wick = max(0.0, high_p - max(o_p, c_p))
+        l_wick = max(0.0, min(o_p, c_p) - low_p)
         candles.append({
             "o": o_p,
             "h": high_p,
             "l": low_p,
             "c": c_p,
             "bull": is_bull,
-            "top_frac": top_y / float(rh),
-            "bot_frac": bot_y / float(rh),
+            "body": body_sz,
+            "u_wick": u_wick,
+            "l_wick": l_wick,
             "span": high_p - low_p,
         })
     return candles
+
+
+def compute_ema_last(values, period: int) -> float:
+    if not values:
+        return 50.0
+    k = 2.0 / (period + 1.0)
+    ema = float(values[0])
+    for v in values[1:]:
+        ema = float(v) * k + ema * (1.0 - k)
+    return ema
 
 
 def compute_rsi_simple(closes, period=9):
@@ -109,77 +139,93 @@ def analyze_screenshot_offline(image_path: str, style: str = "Intraday", languag
     candles = extract_candles_from_roi(bull_mask, bear_mask, rh, rw)
     closes = [c["c"] for c in candles] if candles else [50.0, 50.0]
     rsi_val = compute_rsi_simple(closes, min(9, max(3, len(closes) // 3)))
+    ema5 = compute_ema_last(closes, 5)
+    ema13 = compute_ema_last(closes, 13)
 
     recent = candles[-18:] if len(candles) >= 6 else candles
     flash_anomaly = any(c["span"] > 38.0 for c in candles)
     recent_high = max((c["h"] for c in recent), default=60.0)
     recent_low = min((c["l"] for c in recent), default=40.0)
-    cur_c = candles[-1] if candles else {"c": 50.0, "o": 50.0, "h": 55.0, "l": 45.0, "bull": True, "top_frac": 0.45, "bot_frac": 0.55}
+    cur_c = candles[-1] if candles else {"c": 50.0, "o": 50.0, "h": 55.0, "l": 45.0, "bull": True, "body": 2.0, "u_wick": 1.0, "l_wick": 1.0, "span": 10.0}
     prev_c = candles[-2] if len(candles) >= 2 else cur_c
 
-    # Recent candle count bias & position inside range
     bull_recent = sum(1 for c in recent[-6:] if c["bull"])
     bear_recent = len(recent[-6:]) - bull_recent
     rng = max(5.0, recent_high - recent_low)
-    pos_in_range = (cur_c["c"] - recent_low) / rng  # 1.0 = pressing Resistance, 0.0 = at Support
+    pos_in_range = (cur_c["c"] - recent_low) / rng
 
     patterns = []
+    pin_bull = cur_c["l_wick"] > cur_c["body"] * 1.4 and cur_c["u_wick"] < cur_c["body"] * 0.9
+    pin_bear = cur_c["u_wick"] > cur_c["body"] * 1.4 and cur_c["l_wick"] < cur_c["body"] * 0.9
     if flash_anomaly:
-        patterns.append("Sudden Flash Crash / Spike (High Risk OTC/Volatility)")
-    if prev_c["bull"] != cur_c["bull"] and (cur_c["span"] > prev_c["span"] * 1.1):
+        patterns.append("Sudden Flash Crash / Spike (OTC Trap Risk)")
+    if pin_bull:
+        patterns.append("Bullish Hammer / Lower Wick Rejection")
+    elif pin_bear:
+        patterns.append("Bearish Shooting Star / Upper Wick Rejection")
+    if prev_c["bull"] != cur_c["bull"] and (cur_c["body"] > prev_c["body"] * 1.1):
         patterns.append("Bullish Engulfing" if cur_c["bull"] else "Bearish Engulfing")
     if pos_in_range > 0.85:
         patterns.append("Testing Horizontal Resistance")
     elif pos_in_range < 0.18:
         patterns.append("Testing Horizontal Support")
     else:
-        patterns.append("Mid-Range Momentum")
+        patterns.append("EMA5 > EMA13 Uptrend" if ema5 >= ema13 else "EMA5 < EMA13 Downtrend")
 
     res_pct = round(0.17 + (1.0 - recent_high / 100.0) * 0.60, 2)
     sup_pct = round(0.17 + (1.0 - recent_low / 100.0) * 0.60, 2)
     entry_pct = round(max(0.19, min(0.75, 0.17 + (1.0 - cur_c["c"] / 100.0) * 0.60)), 2)
 
-    is_binary = "bin" in style.lower() or "1m" in style.lower()
-    has_prior_ceiling = bear_recent >= 1 and any(c["h"] >= recent_high - rng * 0.14 for c in recent[:-2])
-    if pos_in_range > 0.86 and cur_c["bull"] and has_prior_ceiling:
-        signal = "WAIT ⏸ (At Resistance)" if is_binary else "WAIT (Resistance Test)"
-        trend = "Bounce upar resistance (~top) ke bilkul paas"
-        conf = 58
-        sl_pct = min(0.79, round(entry_pct + 0.09, 2))
-        tp_pct = max(0.18, round(entry_pct - 0.12, 2))
-    elif cur_c["bull"] and bull_recent >= 4 and (not has_prior_ceiling or pos_in_range < 0.84):
-        signal = "CALL ↗ (Up Bias)" if is_binary else "BUY (Bullish Bias)"
-        trend = "Short-Term Uptrend / Momentum"
-        conf = 71 if not flash_anomaly else 59
-        sl_pct = min(0.79, round(entry_pct + 0.11, 2))
-        tp_pct = max(0.18, round(entry_pct - 0.18, 2))
-    elif (not cur_c["bull"]) and bear_recent >= 4 and pos_in_range > 0.18:
-        signal = "PUT ↘ (Down Bias)" if is_binary else "SELL (Bearish Bias)"
-        trend = "Short-Term Downtrend / Pressure"
-        conf = 71 if not flash_anomaly else 59
-        sl_pct = max(0.18, round(entry_pct - 0.11, 2))
-        tp_pct = min(0.79, round(entry_pct + 0.18, 2))
-    else:
-        signal = "WAIT ⏸ (No Clear Setup)" if is_binary else "WAIT (Range-Bound)"
-        trend = "Sideways Consolidation"
-        conf = 54
-        sl_pct = min(0.79, round(entry_pct + 0.10, 2))
-        tp_pct = max(0.18, round(entry_pct - 0.12, 2))
-
-    # Compute clear directional probability even in sideways/WAIT zones
-    lean_score = 50 + (10 if cur_c["bull"] else -10) + (bull_recent - bear_recent) * 4
-    if rsi_val > 53:
-        lean_score += 6
+    # 4-Factor Pixel Confluence Model (EMA Cross + 3-Candle Impulse + Wick PinBar + RSI)
+    score = 50.0
+    score += 10.0 if (cur_c["c"] > ema5 and ema5 >= ema13) else (-10.0 if (cur_c["c"] < ema5 and ema5 <= ema13) else (4.0 if ema5 >= ema13 else -4.0))
+    last3_bull = sum(1 for c in recent[-3:] if c["bull"])
+    score += (last3_bull - (len(recent[-3:]) - last3_bull)) * 4.5 + (5.0 if cur_c["bull"] else -5.0)
+    if rsi_val < 30:
+        score += 9.0
+    elif rsi_val > 72:
+        score -= 9.0
+    elif rsi_val > 53:
+        score += 5.0
     elif rsi_val < 47:
-        lean_score -= 6
-    if pos_in_range > 0.84:
-        lean_score -= 5
-    elif pos_in_range < 0.16:
-        lean_score += 5
-    up_chance = max(18, min(84, int(round(lean_score))))
+        score -= 5.0
+    if pin_bull:
+        score += 8.0
+    elif pin_bear:
+        score -= 8.0
+    has_prior_ceiling = bear_recent >= 1 and any(c["h"] >= recent_high - rng * 0.14 for c in recent[:-2])
+    if pos_in_range > 0.86 and has_prior_ceiling:
+        score -= 8.0
+    elif pos_in_range < 0.16 and bull_recent >= 1:
+        score += 8.0
+
+    up_chance = max(16, min(86, int(round(score))))
     down_chance = 100 - up_chance
     dir_bias = "UP" if up_chance >= 50 else "DOWN"
     direct_call = "BUY / UPAR ↗" if dir_bias == "UP" else "SELL / NEECHE ↘"
+
+    is_binary = "bin" in style.lower() or "1m" in style.lower()
+    edge = abs(up_chance - 50)
+    if edge >= 18:
+        setup_grade = "STRONG SETUP"
+        signal = ("STRONG CALL ↗" if dir_bias == "UP" else "STRONG PUT ↘") if is_binary else ("STRONG BUY" if dir_bias == "UP" else "STRONG SELL")
+        trend = "Strong Bullish Impulse (EMA + Structure Aligned)" if dir_bias == "UP" else "Strong Bearish Pressure (EMA + Structure Aligned)"
+    elif edge >= 8:
+        setup_grade = "GOOD SETUP"
+        signal = ("CALL ↗ (Next Candle)" if dir_bias == "UP" else "PUT ↘ (Next Candle)") if is_binary else ("BUY (Uptrend Lean)" if dir_bias == "UP" else "SELL (Downtrend Lean)")
+        trend = "Moderate Bullish Continuation" if dir_bias == "UP" else "Moderate Bearish Pull"
+    else:
+        setup_grade = "CHOPPY • LOW BET ONLY"
+        signal = ("CALL ↗ (Low Risk Only)" if dir_bias == "UP" else "PUT ↘ (Low Risk Only)") if is_binary else ("BUY (Weak Lean)" if dir_bias == "UP" else "SELL (Weak Lean)")
+        trend = "Sideways / Mixed Candles — Tight Risk Zaroori"
+
+    conf = max(51, min(84, 50 + edge * 2 - (7 if flash_anomaly else 0)))
+    if dir_bias == "UP":
+        sl_pct = min(0.79, round(entry_pct + 0.11, 2))
+        tp_pct = max(0.18, round(entry_pct - 0.16, 2))
+    else:
+        sl_pct = max(0.18, round(entry_pct - 0.11, 2))
+        tp_pct = min(0.79, round(entry_pct + 0.16, 2))
 
     is_hi = "hi" in language.lower() or "hind" in language.lower()
     crash_note = (
@@ -190,22 +236,26 @@ def analyze_screenshot_offline(image_path: str, style: str = "Intraday", languag
         else ""
     )
     bias_txt = "UPAR (BUY / CALL)" if dir_bias == "UP" else "NEECHE (SELL / PUT)"
+    ema_txt = "EMA5 > EMA13 (Up)" if ema5 >= ema13 else "EMA5 < EMA13 (Down)"
     explanation = (
-        f"Seedha Verdict: {bias_txt} ({up_chance}% Upar vs {down_chance}% Neeche) | {len(candles)} candles scanned, Micro-RSI {rsi_val}. "
-        f"Recent 6 candles mein {bull_recent} Green / {bear_recent} Red hain aur price range ke {int(pos_in_range * 100)}% zone par hai.{crash_note} "
+        f"4-Engine Scan ({len(candles)} candles, {ema_txt}, RSI {rsi_val}): "
+        f"Direct Lean {bias_txt} hai ({up_chance}% Upar vs {down_chance}% Neeche). "
+        f"Recent 6 candles mein {bull_recent} Green / {bear_recent} Red hain.{crash_note} "
         + (
-            "Dhyan dein: Price upper Resistance ke paas pahuncha hai — rejection ya clean breakout close dekh kar hi entry lein."
-            if pos_in_range > 0.85
-            else "Next candle confirm hote hi chhote risk (1%-2%) ke saath entry le sakte hain."
+            "Setup strong hai — confirmation candle open par max 1%-2% risk ke saath trade lein."
+            if edge >= 14
+            else "Market range mein hai — sirf minimum risk (1% se kam) ya clean breakout close par trade lein."
         )
         if is_hi
-        else f"Verdict: {bias_txt} ({up_chance}% Up / {down_chance}% Down). {len(candles)} candles, RSI {rsi_val}.{crash_note}"
+        else f"4-Engine Scan ({len(candles)} candles, RSI {rsi_val}): {bias_txt} ({up_chance}% Up).{crash_note}"
     )
 
     return {
         "ok": True,
-        "engine": "pixel-candle-ai",
+        "engine": "pixel-candle-ai-v2",
         "signal": signal,
+        "setupGrade": setup_grade,
+        "emaTrend": ema_txt,
         "directCall": direct_call,
         "directionBias": dir_bias,
         "upChance": up_chance,

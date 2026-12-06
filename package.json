@@ -1,6 +1,6 @@
 {
   "name": "tradenova-ai",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "TradeNova AI — Pro Multi-Engine Chart Analyzer, Smart Money & Technical Confluence Scanner, AI Screenshot Vision, and Beginner Paper Trading Coach",
   "main": "server.js",
   "type": "commonjs",

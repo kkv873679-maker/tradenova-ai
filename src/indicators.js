@@ -236,7 +236,27 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
     }
   });
 
-  // 5. Proximity to Support / Resistance
+  // 5. Volume Surge & VWAP Session Bias
+  const recentVols = candles.slice(-21, -1).map((c) => Number(c.v || 0));
+  const avgVol = recentVols.reduce((a, b) => a + b, 0) / Math.max(1, recentVols.length);
+  const lastVol = Number(last.v || 0);
+  const volRatio = avgVol > 0 ? Number((lastVol / avgVol).toFixed(2)) : 1.0;
+  if (volRatio >= 1.3) {
+    if (last.c > last.o) {
+      score += 5;
+      reasonsHi.push(`High Volume (${volRatio}x avg) ke saath Green buying push dikha.`);
+    } else if (last.c < last.o) {
+      score -= 5;
+      reasonsHi.push(`High Volume (${volRatio}x avg) ke saath Red selling pressure dikha.`);
+    }
+  }
+  const vSlice = candles.slice(-40);
+  let pv = 0, vv = 0;
+  vSlice.forEach((c) => { const tp = (c.h + c.l + c.c) / 3; const v = Number(c.v || 1); pv += tp * v; vv += v; });
+  const vwap = vv > 0 ? pv / vv : price;
+  score += price >= vwap ? 4 : -4;
+
+  // 6. Proximity to Support / Resistance
   if (Math.abs(price - sr.nearestSup) <= atr * 1.1) {
     score += 6;
     reasonsHi.push(`Price major Support (${fmtPrice(sr.nearestSup)}) ke bilkul paas hai.`);
@@ -247,10 +267,12 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
   }
 
   score = Math.max(5, Math.min(96, Math.round(score)));
-  const isBull = score >= 62;
-  const isBear = score <= 38;
+  const isBull = score >= 60;
+  const isBear = score <= 40;
   const signal =
-    score >= 76 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 24 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
+    score >= 74 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 26 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
+  const setupGrade =
+    score >= 74 || score <= 26 ? 'STRONG SETUP' : isBull || isBear ? 'GOOD SETUP' : 'CHOPPY • LOW RISK ONLY';
   const confidence = isBull ? score : isBear ? 100 - score : Math.max(40, 100 - Math.abs(score - 50) * 2);
   const upChance = score === 50 ? (rsiNow >= 50 || last.c >= last.o ? 52 : 48) : score;
   const downChance = 100 - upChance;
@@ -275,6 +297,7 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
     interval,
     price: fmtPrice(price),
     signal,
+    setupGrade,
     directCall,
     directionBias,
     upChance,
@@ -286,6 +309,8 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
       ema9: fmtPrice(e9),
       ema21: fmtPrice(e21),
       ema50: fmtPrice(e50),
+      vwap: fmtPrice(vwap),
+      volRatio,
       rsi14: Number(rsiNow.toFixed(1)),
       macdHist: Number(histNow.toFixed(4)),
       atr14: fmtPrice(atr),

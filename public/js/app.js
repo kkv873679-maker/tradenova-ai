@@ -111,13 +111,17 @@ function buildDirectCallHtml(data) {
   const up = Math.max(5, Math.min(95, Number(data.upChance ?? (/SELL|PUT|NEECHE|DOWN/i.test(String(data.directCall || data.signal)) ? 38 : 62))));
   const dn = 100 - up;
   const isUp = data.directionBias ? data.directionBias === 'UP' : up >= 50;
-  const isWait = /WAIT/i.test(String(data.signal || ''));
+  const grade = data.setupGrade || (/WAIT|CHOPPY|LOW/i.test(String(data.signal || '')) ? 'CHOPPY • LOW BET ONLY' : 'GOOD SETUP');
   const title = isUp ? '🟢 UPAR JAYEGA (BUY / CALL ↗)' : '🔴 NEECHE JAYEGA (SELL / PUT ↘)';
-  const sub = isWait ? '⚠️ Halka Lean (Choppy/Resistance — Low Bet ya Wait Safer)' : '✅ Clear Directional Setup (Max 1%–2% Risk)';
+  const sub = grade.includes('STRONG')
+    ? '🔥 Strong Trend + EMA Setup (Max 1%–2% Risk)'
+    : grade.includes('GOOD')
+      ? '✅ Balanced Setup — Confirmation par Entry'
+      : '⚠️ Range / Choppy Market — Sirf Minimum Risk';
   return `
     <div class="direct-call-banner ${isUp ? 'up' : 'down'}">
       <div><strong>${title}</strong><small>${sub}</small></div>
-      <div style="text-align:right;"><b>${isUp ? up : dn}%</b><small style="display:block;">Bias</small></div>
+      <div style="text-align:right;"><b style="font-size:18px;">${isUp ? up : dn}%</b><small style="display:block;">${grade.split(' ')[0]}</small></div>
     </div>
     <div class="prob-meter">
       <div class="prob-labels"><span style="color:#0ecb81;">Upar ${up}%</span><span style="color:#f6465d;">Neeche ${dn}%</span></div>
@@ -170,9 +174,9 @@ function renderSignalVerdict(a) {
 
   const m = a.metrics;
   els.metricsGrid.innerHTML = `
-    <div class="metric-tile"><small>RSI (14)</small><strong style="color:${m.rsi14 > 70 ? '#f6465d' : m.rsi14 < 30 ? '#0ecb81' : '#fff'}">${m.rsi14}</strong></div>
+    <div class="metric-tile"><small>RSI (14) &amp; Volume</small><strong style="color:${m.rsi14 > 70 ? '#f6465d' : m.rsi14 < 30 ? '#0ecb81' : '#fff'}">${m.rsi14} • ${m.volRatio || 1}x Vol</strong></div>
     <div class="metric-tile"><small>MACD Histogram</small><strong style="color:${m.macdHist >= 0 ? '#0ecb81' : '#f6465d'}">${m.macdHist}</strong></div>
-    <div class="metric-tile"><small>EMA 9 / 21 / 50</small><strong>${m.ema9} / ${m.ema21}</strong></div>
+    <div class="metric-tile"><small>EMA 9 / 21</small><strong>${m.ema9} / ${m.ema21}</strong></div>
     <div class="metric-tile"><small>Support / Resistance</small><strong>${m.support} / ${m.resistance}</strong></div>
   `;
 }
@@ -212,7 +216,9 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
     const cls = /BUY|CALL/i.test(sig) ? 'buy' : /SELL|PUT/i.test(sig) ? 'sell' : 'wait';
     const metaBadges = [
       res.candlesExtracted ? `<div class="metric-tile"><small>Candles Scanned</small><strong>${res.candlesExtracted}</strong></div>` : '',
-      res.chartRsi ? `<div class="metric-tile"><small>Chart RSI</small><strong>${res.chartRsi}</strong></div>` : '',
+      res.chartRsi ? `<div class="metric-tile"><small>Micro-RSI</small><strong>${res.chartRsi}</strong></div>` : '',
+      res.emaTrend ? `<div class="metric-tile"><small>EMA Structure</small><strong>${res.emaTrend}</strong></div>` : '',
+      res.setupGrade ? `<div class="metric-tile"><small>Setup Grade</small><strong>${res.setupGrade}</strong></div>` : '',
     ].filter(Boolean).join('');
     els.visionResult.innerHTML = `
       <div class="signal-card">

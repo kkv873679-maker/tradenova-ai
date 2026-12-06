@@ -25,15 +25,17 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.1');
+  assert.equal(data.version, '1.1.2');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.1`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.2`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
   const candles = generatePracticeCandles('BTCUSDT', '15m', 90);
   const analysis = analyzeCandlesConfluence(candles, 'BTCUSDT', '15m');
   assert.ok(['STRONG BUY', 'BUY', 'WAIT (NO TRADE)', 'SELL', 'STRONG SELL'].includes(analysis.signal));
+  assert.ok(['STRONG SETUP', 'GOOD SETUP', 'CHOPPY • LOW RISK ONLY'].includes(analysis.setupGrade));
+  assert.equal(typeof analysis.metrics.volRatio, 'number');
   assert.ok(/BUY|SELL/.test(analysis.directCall));
   assert.equal(analysis.upChance + analysis.downChance, 100);
   assert.ok(analysis.tradeSetup.stopLoss > 0 && analysis.tradeSetup.takeProfit1 > 0);
@@ -67,7 +69,8 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   assert.ok(binData.candlesExtracted >= 3);
   assert.equal(typeof binData.chartRsi, 'number');
   assert.equal(typeof binData.flashAnomaly, 'boolean');
-  assert.ok(/CALL|PUT|WAIT/.test(binData.signal));
+  assert.ok(/CALL|PUT/.test(binData.signal));
+  assert.ok(binData.setupGrade && !binData.signal.includes('NO CLEAR SETUP'));
   assert.ok(/BUY|SELL/.test(binData.directCall));
   assert.equal(binData.upChance + binData.downChance, 100);
 
