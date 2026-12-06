@@ -1,0 +1,147 @@
+export function emaSeries(values, period) {
+  if (!values.length) return [];
+  const k = 2 / (period + 1);
+  const out = new Array(values.length);
+  let prev = values[0];
+  out[0] = prev;
+  for (let i = 1; i < values.length; i++) {
+    prev = values[i] * k + prev * (1 - k);
+    out[i] = prev;
+  }
+  return out;
+}
+
+export function rsiSeries(closes, period = 14) {
+  const out = new Array(closes.length).fill(50);
+  if (closes.length <= period) return out;
+  let ag = 0, al = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d >= 0) ag += d; else al -= d;
+  }
+  ag /= period; al /= period;
+  out[period] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  for (let i = period + 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    ag = (ag * (period - 1) + (d > 0 ? d : 0)) / period;
+    al = (al * (period - 1) + (d < 0 ? -d : 0)) / period;
+    out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+  return out;
+}
+
+function fmtPrice(v) {
+  const n = Number(v || 0);
+  if (n >= 1000) return Number(n.toFixed(2));
+  if (n >= 1) return Number(n.toFixed(3));
+  return Number(n.toFixed(5));
+}
+
+export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15m') {
+  const closes = candles.map((c) => Number(c.c));
+  const price = closes[closes.length - 1];
+  const ema9 = emaSeries(closes, 9);
+  const ema21 = emaSeries(closes, 21);
+  const ema50 = emaSeries(closes, 50);
+  const rsi = rsiSeries(closes, 14);
+  const e12 = emaSeries(closes, 12);
+  const e26 = emaSeries(closes, 26);
+  const macdLine = closes.map((_, i) => e12[i] - e26[i]);
+  const sigLine = emaSeries(macdLine, 9);
+  const hist = macdLine.map((v, i) => v - sigLine[i]);
+
+  let trSum = 0;
+  for (let i = Math.max(1, candles.length - 14); i < candles.length; i++) {
+    const c = candles[i], pc = candles[i - 1].c;
+    trSum += Math.max(c.h - c.l, Math.abs(c.h - pc), Math.abs(c.l - pc));
+  }
+  const atr = trSum / 14;
+
+  const recent = candles.slice(-70);
+  const highs = [], lows = [];
+  for (let i = 2; i < recent.length - 2; i++) {
+    const cur = recent[i];
+    if (cur.h >= recent[i - 1].h && cur.h >= recent[i + 1].h) highs.push(cur.h);
+    if (cur.l <= recent[i - 1].l && cur.l <= recent[i + 1].l) lows.push(cur.l);
+  }
+  const nearestRes = highs.filter((x) => x > price * 1.001).sort((a, b) => a - b)[0] || Math.max(...recent.map((c) => c.h));
+  const nearestSup = lows.filter((x) => x < price * 0.999).sort((a, b) => b - a)[0] || Math.min(...recent.map((c) => c.l));
+
+  const patterns = [];
+  const c1 = candles[candles.length - 1], c2 = candles[candles.length - 2];
+  const b1 = Math.abs(c1.c - c1.o), r1 = Math.max(1e-9, c1.h - c1.l);
+  if (b1 / r1 < 0.14) patterns.push({ name: 'Doji Indecision', bias: 'neutral' });
+  if ((Math.min(c1.o, c1.c) - c1.l) > b1 * 2 && c1.c >= c1.o) patterns.push({ name: 'Bullish Hammer', bias: 'bull' });
+  if ((c1.h - Math.max(c1.o, c1.c)) > b1 * 2 && c1.c <= c1.o) patterns.push({ name: 'Shooting Star', bias: 'bear' });
+  if (c2.c < c2.o && c1.c > c1.o && c1.c >= c2.o) patterns.push({ name: 'Bullish Engulfing', bias: 'bull' });
+  if (c2.c > c2.o && c1.c < c1.o && c1.c <= c2.o) patterns.push({ name: 'Bearish Engulfing', bias: 'bear' });
+
+  const e9 = ema9[ema9.length - 1], e21 = ema21[ema21.length - 1], e50 = ema50[ema50.length - 1];
+  const rsiNow = rsi[rsi.length - 1];
+  const histNow = hist[hist.length - 1], histPrev = hist[hist.length - 2] || 0;
+
+  let score = 50;
+  const reasonsHi = [];
+  if (price > e9 && e9 > e21 && e21 > e50) { score += 18; reasonsHi.push('EMA 9 > 21 > 50 Golden Uptrend active hai.'); }
+  else if (price < e9 && e9 < e21 && e21 < e50) { score -= 18; reasonsHi.push('EMA 9 < 21 < 50 Downtrend pressure hai.'); }
+  else if (price > e21) { score += 8; reasonsHi.push('Price EMA 21 ke upar hold kar raha hai.'); }
+  else { score -= 8; reasonsHi.push('Price EMA 21 ke neeche trade kar raha hai.'); }
+
+  if (rsiNow < 32) { score += 12; reasonsHi.push(`RSI Oversold (${rsiNow.toFixed(1)}) bounce zone.`); }
+  else if (rsiNow > 70) { score -= 12; reasonsHi.push(`RSI Overbought (${rsiNow.toFixed(1)}) pullback risk.`); }
+  else if (rsiNow > 52) { score += 6; reasonsHi.push(`RSI bullish momentum (${rsiNow.toFixed(1)}).`); }
+  else if (rsiNow < 48) { score -= 6; reasonsHi.push(`RSI bearish weakness (${rsiNow.toFixed(1)}).`); }
+
+  if (histNow > 0 && histNow > histPrev) { score += 10; reasonsHi.push('MACD Histogram bullish bar bana raha hai.'); }
+  else if (histNow < 0 && histNow < histPrev) { score -= 10; reasonsHi.push('MACD Histogram bearish bar bana raha hai.'); }
+
+  patterns.forEach((p) => {
+    if (p.bias === 'bull') { score += 9; reasonsHi.push(`Pattern "${p.name}" bullish signal de raha hai.`); }
+    else if (p.bias === 'bear') { score -= 9; reasonsHi.push(`Pattern "${p.name}" bearish signal de raha hai.`); }
+  });
+
+  score = Math.max(5, Math.min(96, Math.round(score)));
+  const isBull = score >= 62, isBear = score <= 38;
+  const signal = score >= 76 ? 'STRONG BUY' : isBull ? 'BUY' : score <= 24 ? 'STRONG SELL' : isBear ? 'SELL' : 'WAIT (NO TRADE)';
+  const confidence = isBull ? score : isBear ? 100 - score : Math.max(40, 100 - Math.abs(score - 50) * 2);
+
+  let sl, tp1, tp2;
+  if (isBear) {
+    sl = Math.max(price + atr * 1.6, Math.min(nearestRes + atr * 0.4, price + atr * 2.8));
+    const r = Math.max(atr * 0.8, sl - price);
+    tp1 = price - r * 1.5; tp2 = price - r * 2.5;
+  } else {
+    sl = Math.min(price - atr * 1.6, Math.max(nearestSup - atr * 0.4, price - atr * 2.8));
+    const r = Math.max(atr * 0.8, price - sl);
+    tp1 = price + r * 1.5; tp2 = price + r * 2.5;
+  }
+
+  return {
+    symbol, interval, price: fmtPrice(price), signal,
+    direction: isBull ? 'LONG' : isBear ? 'SHORT' : 'NEUTRAL',
+    confidence,
+    metrics: { ema9: fmtPrice(e9), ema21: fmtPrice(e21), ema50: fmtPrice(e50), rsi14: Number(rsiNow.toFixed(1)), macdHist: Number(histNow.toFixed(4)), atr14: fmtPrice(atr), support: fmtPrice(nearestSup), resistance: fmtPrice(nearestRes) },
+    patterns,
+    series: { ema9, ema21, ema50 },
+    tradeSetup: { entry: fmtPrice(price), stopLoss: fmtPrice(sl), takeProfit1: fmtPrice(tp1), takeProfit2: fmtPrice(tp2), riskReward: '1 : 2.5' },
+    reasonsHi,
+    beginnerAdvice: signal === 'WAIT (NO TRADE)' ? 'Market sideways hai. Confirmation candle ka wait karein, zabardasti trade na lein.' : `Stop-Loss (${fmtPrice(sl)}) zaroor lagayein aur total capital ka sirf 1%-2% risk lein.`,
+  };
+}
+
+export function generatePracticeCandlesClient(symbol = 'NIFTY50', interval = '15m', count = 100) {
+  const bases = { NIFTY50: 24350, BANKNIFTY: 52400, XAUUSD: 2650, BTCUSDT: 94200, ETHUSDT: 3480, SOLUSDT: 218 };
+  let p = bases[symbol] || 1000;
+  const vol = p * 0.0028;
+  const out = [];
+  let seed = (symbol.charCodeAt(0) * 97 + interval.charCodeAt(0) * 31) % 997;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+  const now = Date.now();
+  for (let i = 0; i < count; i++) {
+    const o = p, c = Math.max(p * 0.5, o + (rnd() - 0.47) * vol + Math.sin(i / 13) * vol * 0.5);
+    const h = Math.max(o, c) + rnd() * vol * 0.6, l = Math.min(o, c) - rnd() * vol * 0.6;
+    p = c;
+    out.push({ t: now - (count - i) * 900000, o: fmtPrice(o), h: fmtPrice(h), l: fmtPrice(l), c: fmtPrice(c), v: Math.round(200 + rnd() * 600) });
+  }
+  return out;
+}

@@ -1,0 +1,160 @@
+export function renderCandlestickChart(canvas, candles, analysis) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = '#080b10';
+  ctx.fillRect(0, 0, w, h);
+
+  const visible = candles.slice(-64);
+  if (!visible.length) return;
+  const offset = candles.length - visible.length;
+
+  let lo = Math.min(...visible.map((c) => c.l));
+  let hi = Math.max(...visible.map((c) => c.h));
+  if (analysis?.tradeSetup && analysis.direction !== 'NEUTRAL') {
+    lo = Math.min(lo, analysis.tradeSetup.stopLoss, analysis.tradeSetup.takeProfit1);
+    hi = Math.max(hi, analysis.tradeSetup.stopLoss, analysis.tradeSetup.takeProfit1);
+  }
+  const pad = Math.max(1e-9, (hi - lo) * 0.12);
+  lo -= pad;
+  hi += pad;
+
+  const rightAxisW = 68;
+  const plotW = w - rightAxisW;
+  const plotH = h - 22;
+  const toY = (p) => 10 + ((hi - p) / Math.max(1e-9, hi - lo)) * (plotH - 12);
+
+  // Subtle horizontal grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 1;
+  ctx.font = '11px monospace';
+  ctx.fillStyle = '#737d8c';
+  for (let i = 0; i <= 4; i++) {
+    const p = lo + ((hi - lo) * i) / 4;
+    const y = toY(p);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(plotW, y);
+    ctx.stroke();
+    ctx.fillText(p >= 100 ? p.toFixed(1) : p.toFixed(4), plotW + 6, y + 4);
+  }
+
+  // Trade Setup TP/SL Shaded Position Zone
+  if (analysis?.tradeSetup && analysis.direction !== 'NEUTRAL') {
+    const yE = toY(analysis.tradeSetup.entry);
+    const ySL = toY(analysis.tradeSetup.stopLoss);
+    const yTP = toY(analysis.tradeSetup.takeProfit1);
+    ctx.fillStyle = 'rgba(14, 203, 129, 0.10)';
+    ctx.fillRect(plotW * 0.65, Math.min(yE, yTP), plotW * 0.35, Math.abs(yTP - yE));
+    ctx.fillStyle = 'rgba(246, 70, 93, 0.10)';
+    ctx.fillRect(plotW * 0.65, Math.min(yE, ySL), plotW * 0.35, Math.abs(ySL - yE));
+  }
+
+  // Support & Resistance Lines
+  if (analysis?.metrics) {
+    drawHLine(ctx, plotW, toY(analysis.metrics.support), '#0ecb81', 'SUP');
+    drawHLine(ctx, plotW, toY(analysis.metrics.resistance), '#f6465d', 'RES');
+  }
+
+  // Candlesticks
+  const step = plotW / visible.length;
+  const bw = Math.max(3, step * 0.62);
+  visible.forEach((c, idx) => {
+    const cx = idx * step + step * 0.5;
+    const bull = c.c >= c.o;
+    const col = bull ? '#0ecb81' : '#f6465d';
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = 1.4;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, toY(c.h));
+    ctx.lineTo(cx, toY(c.l));
+    ctx.stroke();
+
+    const yO = toY(c.o);
+    const yC = toY(c.c);
+    ctx.fillRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
+  });
+
+  // EMA 9 & 21 Curves
+  if (analysis?.series?.ema9) {
+    drawCurve(ctx, analysis.series.ema9.slice(offset), step, toY, '#00e5ff');
+    drawCurve(ctx, analysis.series.ema21.slice(offset), step, toY, '#f0b90b');
+  }
+}
+
+function drawHLine(ctx, w, y, color, label) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(0, y);
+  ctx.lineTo(w, y);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.font = 'bold 10px sans-serif';
+  ctx.fillText(label, 6, y - 4);
+  ctx.restore();
+}
+
+function drawCurve(ctx, arr, step, toY, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  arr.forEach((v, i) => {
+    const x = i * step + step * 0.5;
+    const y = toY(v);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function renderVisionOverlay(canvas, img, overlay) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#080b10';
+  ctx.fillRect(0, 0, w, h);
+
+  if (img) {
+    const sc = Math.min(w / img.width, h / img.height);
+    const dw = img.width * sc;
+    const dh = img.height * sc;
+    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
+  if (!overlay) return;
+
+  const lines = [
+    { key: 'resY', color: '#f6465d', label: 'RESISTANCE' },
+    { key: 'supY', color: '#0ecb81', label: 'SUPPORT' },
+    { key: 'tpY', color: '#0ecb81', label: 'TARGET (TP)' },
+    { key: 'entryY', color: '#2962ff', label: 'ENTRY ZONE' },
+    { key: 'slY', color: '#f6465d', label: 'STOP LOSS (SL)' },
+  ];
+
+  lines.forEach((ln) => {
+    const ratio = Number(overlay[ln.key]);
+    if (!Number.isFinite(ratio)) return;
+    const y = Math.max(18, Math.min(h - 18, ratio * h));
+    ctx.save();
+    ctx.strokeStyle = ln.color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(12, y);
+    ctx.lineTo(w - 12, y);
+    ctx.stroke();
+    ctx.fillStyle = ln.color;
+    ctx.fillRect(14, y - 16, 118, 16);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(ln.label, 19, y - 4);
+    ctx.restore();
+  });
+}
