@@ -191,13 +191,13 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(9000);
                 conn.setReadTimeout(9000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "TradeNova-Android/1.1.5");
+                conn.setRequestProperty("User-Agent", "TradeNova-Android/1.1.9");
                 if (apiKey != null && !apiKey.isEmpty()) {
                     conn.setRequestProperty("api-key", apiKey);
                     conn.setRequestProperty("signature", signature);
                     conn.setRequestProperty("timestamp", timestamp);
                 }
-                if (bodyStr != null && !bodyStr.isEmpty() && ("POST".equals(method) || "PUT".equals(method) || "DELETE".equals(method))) {
+                if (bodyStr != null && !bodyStr.isEmpty() && ("POST".equals(method) || "PUT".equals(method))) {
                     conn.setRequestProperty("Content-Type", "application/json");
                     conn.setDoOutput(true);
                     try (OutputStream os = conn.getOutputStream()) {
@@ -217,9 +217,10 @@ public class MainActivity extends Activity {
                 return new JSONObject().put("status", code).put("body", sb.toString()).toString();
             } catch (Exception e) {
                 try {
-                    return new JSONObject().put("status", 500).put("body", "{\"error\":{\"message\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}").toString();
+                    String errMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    return new JSONObject().put("status", 502).put("body", "{\"error\":{\"message\":\"Network/Delta connection issue: " + errMsg.replace("\"", "'") + "\"}}").toString();
                 } catch (Exception ignored) {
-                    return "{\"status\":500,\"body\":\"{}\"}";
+                    return "{\"status\":502,\"body\":\"{\\\"error\\\":{\\\"message\\\":\\\"Network error\\\"}}\"}";
                 }
             }
         }
@@ -263,9 +264,10 @@ public class MainActivity extends Activity {
                 return new JSONObject().put("status", code).put("body", sb.toString()).toString();
             } catch (Exception e) {
                 try {
-                    return new JSONObject().put("status", 500).put("body", "{\"error\":{\"message\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}}").toString();
+                    String errMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    return new JSONObject().put("status", 502).put("body", "{\"error\":{\"message\":\"AI network issue: " + errMsg.replace("\"", "'") + "\"}}").toString();
                 } catch (Exception ignored) {
-                    return "{\"status\":500,\"body\":\"{}\"}";
+                    return "{\"status\":502,\"body\":\"{\\\"error\\\":{\\\"message\\\":\\\"AI network error\\\"}}\"}";
                 }
             }
         }

@@ -403,15 +403,26 @@ def analyze_screenshot_claude(image_path: str, style: str = "Intraday", language
     return _parse_json_reply(txt, MODEL_CLAUDE)
 
 
-def cmd_test_key():
-    from google import genai
-    from google.genai import types
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is empty")
-    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta", timeout=30000))
-    res = client.interactions.create(model=MODEL_VISION, input="Reply OK.")
-    return {"ok": True, "model": MODEL_VISION, "reply": (res.output_text or "OK").strip()}
+def cmd_test_key(provider: str = "auto"):
+    prov = (provider or "auto").lower()
+    gem_k = os.environ.get("GEMINI_API_KEY", "").strip()
+    oai_k = os.environ.get("OPENAI_API_KEY", "").strip()
+    cld_k = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+
+    if prov in ("auto", "gemini") and gem_k:
+        from google import genai
+        from google.genai import types
+        client = genai.Client(api_key=gem_k, http_options=types.HttpOptions(api_version="v1beta", timeout=30000))
+        res = client.interactions.create(model=MODEL_VISION, input="Reply OK.")
+        return {"ok": True, "model": MODEL_VISION, "reply": (res.output_text or "OK").strip()}
+    if prov in ("auto", "openai") and oai_k:
+        d = _http_post_json("https://api.openai.com/v1/chat/completions", {"Authorization": f"Bearer {oai_k}"}, {"model": MODEL_OPENAI, "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 10})
+        return {"ok": True, "model": MODEL_OPENAI, "reply": d["choices"][0]["message"]["content"].strip()}
+    if prov in ("auto", "claude") and cld_k:
+        d = _http_post_json("https://api.anthropic.com/v1/messages", {"x-api-key": cld_k, "anthropic-version": "2023-06-01"}, {"model": MODEL_CLAUDE, "max_tokens": 10, "messages": [{"role": "user", "content": "Reply OK."}]})
+        txt = "".join(c.get("text", "") for c in d.get("content", []) if c.get("type") == "text").strip()
+        return {"ok": True, "model": MODEL_CLAUDE, "reply": txt or "OK"}
+    raise RuntimeError("Enter a valid Gemini, OpenAI, or Claude API key first.")
 
 
 def cmd_mentor(question: str, context_json: str, language: str = "Hinglish", provider: str = "auto"):
@@ -514,7 +525,8 @@ def cmd_mentor(question: str, context_json: str, language: str = "Hinglish", pro
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("test-key")
+    pt = sub.add_parser("test-key")
+    pt.add_argument("--provider", default="auto")
     pa = sub.add_parser("analyze")
     pa.add_argument("--image", required=True)
     pa.add_argument("--style", default="Binary 1m")
@@ -530,7 +542,7 @@ def main():
     args = p.parse_args()
     try:
         if args.cmd == "test-key":
-            out = cmd_test_key()
+            out = cmd_test_key(getattr(args, "provider", "auto"))
         elif args.cmd == "analyze":
             prov = (args.provider or "auto").lower()
             runners = [

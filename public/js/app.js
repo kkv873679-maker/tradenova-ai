@@ -571,8 +571,13 @@ document.getElementById('btnConfirmDeltaOrder').onclick = async () => {
     document.getElementById('deltaConfirmBox').classList.add('hidden');
     state.pendingDeltaOrder = null;
     box.style.color = '#0ecb81';
-    box.textContent = isCancelAll ? 'All open Delta orders cancelled!' : `Delta Order Placed! ID: ${res.order?.id || 'OK'} • Status: ${res.order?.state || 'submitted'}`;
-    showToast(isCancelAll ? 'Sabhi Delta Open Orders Cancelled!' : 'Delta Live Order Placed!');
+    if (isCancelAll) {
+      box.textContent = res.result?.message || (res.result?.cancelledCount === 0 ? 'Delta Exchange par koi open order nahi hai.' : 'Sabhi open Delta orders cancel ho gaye!');
+      showToast(res.result?.cancelledCount === 0 ? 'Koi open Delta order nahi tha' : 'Sabhi Delta Open Orders Cancelled!');
+    } else {
+      box.textContent = `Delta Order Placed! ID: ${res.order?.id || 'OK'} • Status: ${res.order?.state || 'submitted'}`;
+      showToast('Delta Live Order Placed!');
+    }
   } catch (err) {
     box.style.color = '#f6465d';
     box.textContent = `Delta Error: ${err.message}`;
@@ -582,21 +587,29 @@ document.getElementById('btnConfirmDeltaOrder').onclick = async () => {
 async function closeAllOpenDemoTrades() {
   const open = (state.allTrades || []).filter((t) => t.status === 'OPEN');
   if (!open.length) return showToast('Koi open trade nahi hai.');
-  const prices = {};
-  open.forEach((tr) => { prices[tr.symbol] = getLivePriceForTrade(tr); });
-  const prevBal = Number(state.balance || 1000000);
-  const res = await journalAction({ action: 'close_all', prices });
-  const diff = Number((Number(res.balance ?? prevBal) - prevBal).toFixed(2));
-  showToast(`${res.closedCount || open.length} trades ek saath close! P&L: ${diff >= 0 ? '+' : ''}$${diff}`);
-  await renderPaperTab();
+  try {
+    const prices = {};
+    open.forEach((tr) => { prices[tr.symbol] = getLivePriceForTrade(tr); });
+    const prevBal = Number(state.balance || 1000000);
+    const res = await journalAction({ action: 'close_all', prices });
+    const diff = Number((Number(res.balance ?? prevBal) - prevBal).toFixed(2));
+    showToast(`${res.closedCount || open.length} trades ek saath close! P&L: ${diff >= 0 ? '+' : ''}$${diff}`);
+    await renderPaperTab();
+  } catch (err) {
+    showToast(`Close All failed: ${err.message}`);
+  }
 }
 document.getElementById('btnScanCloseAll').onclick = closeAllOpenDemoTrades;
 document.getElementById('btnCloseAllTrades').onclick = closeAllOpenDemoTrades;
 
 document.getElementById('btnResetPaper').onclick = async () => {
-  await journalAction({ action: 'reset' });
-  showToast('Demo account reset to $1,000,000!');
-  renderPaperTab();
+  try {
+    await journalAction({ action: 'reset' });
+    showToast('Demo account reset to $1,000,000!');
+    renderPaperTab();
+  } catch (err) {
+    showToast(`Reset failed: ${err.message}`);
+  }
 };
 
 // TAB 5: DELTA EXCHANGE & MULTI-AI CONNECTORS

@@ -12,7 +12,7 @@ process.env.TRADENOVA_DATA_DIR = tmpData;
 
 const { startServer } = require('../server');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('../src/indicators');
-const { normalizeDeltaSymbol, signDeltaRequest } = require('../src/deltaExchange');
+const { formatDeltaError, normalizeDeltaSymbol, signDeltaRequest } = require('../src/deltaExchange');
 
 let server;
 let baseUrl;
@@ -32,9 +32,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.8');
+  assert.equal(data.version, '1.1.9');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.8`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.9`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -164,4 +164,33 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
     body: JSON.stringify({}),
   });
   assert.equal(cancelAllBlocked.status, 400);
+
+  // Error-handling regression checks: upstream/validation errors must never return raw HTTP 500
+  assert.match(formatDeltaError('insufficient_margin'), /wallet balance|Demo/i);
+
+  const deltaBadKey = await fetch(`${baseUrl}/api/delta/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deltaEnv: 'india', deltaApiKey: 'badkey', deltaApiSecret: 'badsec' }),
+  });
+  const deltaBadJson = await deltaBadKey.json();
+  assert.equal(deltaBadKey.status, 400);
+  assert.equal(deltaBadJson.ok, false);
+  assert.ok(deltaBadJson.error.length > 10);
+
+  const visionBadImg = await fetch(`${baseUrl}/api/vision/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ imageBase64: 'data:image/png;base64,' + Buffer.from('not-a-valid-png-bytes-payload-for-test-only').toString('base64') }),
+  });
+  const visionBadJson = await visionBadImg.json();
+  assert.equal(visionBadImg.status, 400);
+  assert.equal(visionBadJson.ok, false);
+
+  const badJsonRes = await fetch(`${baseUrl}/api/scan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{broken-json',
+  });
+  assert.equal(badJsonRes.status, 400);
 });

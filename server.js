@@ -14,7 +14,15 @@ const {
   saveSettings,
 } = require('./src/config');
 const { analyzeCandlesConfluence, generatePracticeCandles } = require('./src/indicators');
-const { cancelAllDeltaOrders, fetchDeltaCandles, fetchDeltaTicker, getDeltaAccount, normalizeDeltaSymbol, placeDeltaOrder } = require('./src/deltaExchange');
+const {
+  cancelAllDeltaOrders,
+  fetchDeltaCandles,
+  fetchDeltaTicker,
+  formatDeltaError,
+  getDeltaAccount,
+  normalizeDeltaSymbol,
+  placeDeltaOrder,
+} = require('./src/deltaExchange');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -47,7 +55,9 @@ function readJsonBody(req, maxBytes = 12 * 1024 * 1024) {
       total += c.length;
       if (total > maxBytes) {
         req.destroy();
-        return reject(new Error('Payload too large'));
+        const err = new Error('Payload too large');
+        err.statusCode = 413;
+        return reject(err);
       }
       chunks.push(c);
     });
@@ -56,7 +66,9 @@ function readJsonBody(req, maxBytes = 12 * 1024 * 1024) {
         const s = Buffer.concat(chunks).toString('utf8').trim();
         resolve(s ? JSON.parse(s) : {});
       } catch {
-        reject(new Error('Invalid JSON body'));
+        const err = new Error('Invalid JSON body');
+        err.statusCode = 400;
+        reject(err);
       }
     });
     req.on('error', reject);
@@ -175,7 +187,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.8',
+      version: '1.1.9',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),
@@ -224,13 +236,25 @@ async function handleApi(req, res, pathname, urlObj) {
     });
   }
 
+  const sendDeltaError = (err) => {
+    const code = err?.statusCode === 502 || err?.statusCode === 504 ? err.statusCode : 400;
+    return sendJson(res, code, { ok: false, error: formatDeltaError(err?.message || err) });
+  };
+
   if (pathname === '/api/settings/test' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const s = loadSettings();
-    const key = (body.geminiApiKey || s.geminiApiKey || '').trim();
-    if (!key) return sendJson(res, 400, { ok: false, error: 'Enter a GEMINI_API_KEY first.' });
+    const creds = {
+      geminiApiKey: (body.geminiApiKey || s.geminiApiKey || '').trim(),
+      openaiApiKey: (body.openaiApiKey || s.openaiApiKey || '').trim(),
+      claudeApiKey: (body.claudeApiKey || s.claudeApiKey || '').trim(),
+    };
+    const prov = String(body.aiProvider || s.aiProvider || 'auto').toLowerCase();
+    if (!creds.geminiApiKey && !creds.openaiApiKey && !creds.claudeApiKey) {
+      return sendJson(res, 400, { ok: false, error: 'Enter a Gemini, OpenAI, or Claude API key first.' });
+    }
     try {
-      const out = await runPythonVision(['test-key'], key);
+      const out = await runPythonVision(['test-key', '--provider', prov], creds);
       return sendJson(res, 200, out);
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message });
@@ -238,23 +262,31 @@ async function handleApi(req, res, pathname, urlObj) {
   }
 
   if (pathname === '/api/market/klines' && req.method === 'GET') {
-    const sym = urlObj.searchParams.get('symbol') || 'BTCUSDT';
-    const interval = urlObj.searchParams.get('interval') || '15m';
-    const data = await fetchLiveKlines(sym, interval, 120);
-    const analysis = analyzeCandlesConfluence(data.candles, data.symbol, data.interval);
-    return sendJson(res, 200, { ok: true, ...data, analysis });
+    try {
+      const sym = urlObj.searchParams.get('symbol') || 'BTCUSDT';
+      const interval = urlObj.searchParams.get('interval') || '15m';
+      const data = await fetchLiveKlines(sym, interval, 120);
+      const analysis = analyzeCandlesConfluence(data.candles, data.symbol, data.interval);
+      return sendJson(res, 200, { ok: true, ...data, analysis });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || 'Could not load market klines' });
+    }
   }
 
   if (pathname === '/api/scan' && req.method === 'POST') {
-    const body = await readJsonBody(req);
-    const candles = Array.isArray(body.candles) ? body.candles : null;
-    const sym = body.symbol || 'BTCUSDT';
-    const interval = body.interval || '15m';
-    const data = candles && candles.length >= 30
-      ? { source: body.source || 'custom', symbol: sym, interval, candles }
-      : await fetchLiveKlines(sym, interval, 120);
-    const analysis = analyzeCandlesConfluence(data.candles, data.symbol, data.interval);
-    return sendJson(res, 200, { ok: true, source: data.source, analysis });
+    try {
+      const body = await readJsonBody(req);
+      const candles = Array.isArray(body.candles) ? body.candles : null;
+      const sym = body.symbol || 'BTCUSDT';
+      const interval = body.interval || '15m';
+      const data = candles && candles.length >= 30
+        ? { source: body.source || 'custom', symbol: sym, interval, candles }
+        : await fetchLiveKlines(sym, interval, 120);
+      const analysis = analyzeCandlesConfluence(data.candles, data.symbol, data.interval);
+      return sendJson(res, 200, { ok: true, source: data.source, analysis });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || 'Scan failed' });
+    }
   }
 
   if (pathname === '/api/vision/analyze' && req.method === 'POST') {
@@ -262,10 +294,13 @@ async function handleApi(req, res, pathname, urlObj) {
     const b64Raw = String(body.imageBase64 || '');
     const m = /^data:(image\/[a-zA-Z0-9+.-]+);base64,([\s\S]+)$/.exec(b64Raw);
     const pureB64 = m ? m[2] : b64Raw;
-    if (!pureB64) return sendJson(res, 400, { error: 'Screenshot image is required' });
+    const imgBuf = pureB64 ? Buffer.from(pureB64, 'base64') : Buffer.alloc(0);
+    if (!pureB64 || imgBuf.length < 32) {
+      return sendJson(res, 400, { ok: false, error: 'Valid PNG/JPEG chart screenshot upload karein.' });
+    }
     const ext = m && m[1].includes('jpeg') ? '.jpg' : '.png';
     const tmpImg = path.join(UPLOADS_DIR, `chart_${Date.now().toString(36)}${ext}`);
-    fs.writeFileSync(tmpImg, Buffer.from(pureB64, 'base64'));
+    fs.writeFileSync(tmpImg, imgBuf);
     try {
       const s = loadSettings();
       const result = await runPythonVision(
@@ -280,6 +315,8 @@ async function handleApi(req, res, pathname, urlObj) {
         s
       );
       return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: `Chart image read nahi ho payi: ${err.message}` });
     } finally {
       fs.rmSync(tmpImg, { force: true });
     }
@@ -288,62 +325,86 @@ async function handleApi(req, res, pathname, urlObj) {
   if (pathname === '/api/mentor/ask' && req.method === 'POST') {
     const body = await readJsonBody(req);
     const q = String(body.question || '').trim();
-    if (!q) return sendJson(res, 400, { error: 'Question required' });
-    const s = loadSettings();
-    const out = await runPythonVision(
-      [
-        'mentor',
-        '--question', q,
-        '--context', JSON.stringify(body.context || {}),
-        '--language', String(body.language || s.language || 'Hinglish'),
-        '--provider', String(body.provider || s.aiProvider || 'auto'),
-      ],
-      s
-    );
-    return sendJson(res, 200, out);
+    if (!q) return sendJson(res, 400, { ok: false, error: 'Question required' });
+    try {
+      const s = loadSettings();
+      const out = await runPythonVision(
+        [
+          'mentor',
+          '--question', q,
+          '--context', JSON.stringify(body.context || {}),
+          '--language', String(body.language || s.language || 'Hinglish'),
+          '--provider', String(body.provider || s.aiProvider || 'auto'),
+        ],
+        s
+      );
+      return sendJson(res, 200, out);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || 'AI Mentor error' });
+    }
   }
 
   if (pathname === '/api/delta/ticker' && req.method === 'GET') {
-    const sym = normalizeDeltaSymbol(urlObj.searchParams.get('symbol') || 'BTCUSD');
-    const env = urlObj.searchParams.get('env') || loadSettings().deltaEnv || 'india';
-    const ticker = await fetchDeltaTicker(env, sym);
-    return sendJson(res, 200, { ok: true, symbol: sym, env, ticker });
+    try {
+      const sym = normalizeDeltaSymbol(urlObj.searchParams.get('symbol') || 'BTCUSD');
+      const env = urlObj.searchParams.get('env') || loadSettings().deltaEnv || 'india';
+      const ticker = await fetchDeltaTicker(env, sym);
+      return sendJson(res, 200, { ok: true, symbol: sym, env, ticker });
+    } catch (err) {
+      return sendDeltaError(err);
+    }
   }
 
   if (pathname === '/api/delta/account' && req.method === 'GET') {
-    const s = loadSettings();
-    const acc = await getDeltaAccount(s.deltaEnv, s.deltaApiKey, s.deltaApiSecret);
-    return sendJson(res, 200, { ok: true, ...acc });
+    try {
+      const s = loadSettings();
+      const acc = await getDeltaAccount(s.deltaEnv, s.deltaApiKey, s.deltaApiSecret);
+      return sendJson(res, 200, { ok: true, ...acc });
+    } catch (err) {
+      return sendDeltaError(err);
+    }
   }
 
   if (pathname === '/api/delta/test' && req.method === 'POST') {
-    const body = await readJsonBody(req);
-    const s = loadSettings();
-    const env = body.deltaEnv || s.deltaEnv || 'india';
-    const key = body.deltaApiKey || s.deltaApiKey;
-    const sec = body.deltaApiSecret || s.deltaApiSecret;
-    const acc = await getDeltaAccount(env, key, sec);
-    return sendJson(res, 200, { ok: true, env, balanceCount: acc.balances.length, balances: acc.balances });
+    try {
+      const body = await readJsonBody(req);
+      const s = loadSettings();
+      const env = body.deltaEnv || s.deltaEnv || 'india';
+      const key = body.deltaApiKey || s.deltaApiKey;
+      const sec = body.deltaApiSecret || s.deltaApiSecret;
+      const acc = await getDeltaAccount(env, key, sec);
+      return sendJson(res, 200, { ok: true, env, balanceCount: acc.balances.length, balances: acc.balances });
+    } catch (err) {
+      return sendDeltaError(err);
+    }
   }
 
   if (pathname === '/api/delta/order' && req.method === 'POST') {
-    const body = await readJsonBody(req);
-    if (body.confirmed !== true) {
-      return sendJson(res, 400, { ok: false, error: 'Explicit order confirmation required before placing live Delta order.' });
+    try {
+      const body = await readJsonBody(req);
+      if (body.confirmed !== true) {
+        return sendJson(res, 400, { ok: false, error: 'Explicit order confirmation required before placing live Delta order.' });
+      }
+      const s = loadSettings();
+      const order = await placeDeltaOrder(body.deltaEnv || s.deltaEnv, s.deltaApiKey, s.deltaApiSecret, body);
+      return sendJson(res, 200, { ok: true, order });
+    } catch (err) {
+      return sendDeltaError(err);
     }
-    const s = loadSettings();
-    const order = await placeDeltaOrder(body.deltaEnv || s.deltaEnv, s.deltaApiKey, s.deltaApiSecret, body);
-    return sendJson(res, 200, { ok: true, order });
   }
 
   if (pathname === '/api/delta/cancel_all' && req.method === 'POST') {
-    const body = await readJsonBody(req);
-    if (body.confirmed !== true) {
-      return sendJson(res, 400, { ok: false, error: 'Explicit confirmation required before cancelling all open Delta orders.' });
+    try {
+      const body = await readJsonBody(req);
+      if (body.confirmed !== true) {
+        return sendJson(res, 400, { ok: false, error: 'Explicit confirmation required before cancelling all open Delta orders.' });
+      }
+      const s = loadSettings();
+      const resDelta = await cancelAllDeltaOrders(body.deltaEnv || s.deltaEnv, s.deltaApiKey, s.deltaApiSecret, body);
+      return sendJson(res, 200, { ok: true, result: resDelta });
+    } catch (err) {
+      return sendDeltaError(err);
     }
-    const s = loadSettings();
-    const resDelta = await cancelAllDeltaOrders(body.deltaEnv || s.deltaEnv, s.deltaApiKey, s.deltaApiSecret);
-    return sendJson(res, 200, { ok: true, result: resDelta });
   }
 
   if (pathname === '/api/journal' && req.method === 'GET') {
@@ -423,7 +484,8 @@ function createServer() {
       res.writeHead(404);
       res.end('Not found');
     } catch (err) {
-      sendJson(res, 500, { error: err.message || 'Server error' });
+      const code = Number(err?.statusCode) || 500;
+      sendJson(res, code, { ok: false, error: err?.message || 'Server error' });
     }
   });
 }

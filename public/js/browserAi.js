@@ -43,11 +43,32 @@ export async function signDeltaHmacHex(secret, payload) {
   return Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+export function formatDeltaError(raw) {
+  const txt = String(raw || 'Delta Exchange error').trim();
+  const low = txt.toLowerCase();
+  if (low.includes('insufficient_margin') || low.includes('insufficient_balance')) {
+    return 'Delta wallet balance 0 / kam hai — Live order ke liye Delta Exchange mein funds add karein ya "$1M Demo Account" mode chunein.';
+  }
+  if (low.includes('ip_blocked') || low.includes('ip_not_whitelisted') || low.includes('unauthorized_ip')) {
+    return 'Delta API Key par aapka abhi ka IP whitelist nahi hai — Delta India API settings mein IP whitelist karein.';
+  }
+  if (low.includes('invalid_api_key') || low.includes('bad_signature') || low.includes('signature') || low.includes('api_key')) {
+    return 'Delta API Key ya Secret galat/expired hai — Connect tab mein apni keys check karein.';
+  }
+  if (low.includes('bad_schema') || low.includes('validation')) {
+    return `Delta order format invalid hai (${txt}).`;
+  }
+  if (low.includes('timeout') || low.includes('abort')) {
+    return 'Delta Exchange server time-out ho gaya — dobara try karein.';
+  }
+  return txt;
+}
+
 async function deltaDirectRequest(method, apiPath, query = '', body = null) {
   const creds = getLocalDeltaCreds();
   const base = DELTA_BASES[creds.env] || DELTA_BASES.india;
   const q = query ? (query.startsWith('?') ? query : `?${query}`) : '';
-  const bodyStr = body ? JSON.stringify(body) : '';
+  const bodyStr = body !== null && body !== undefined ? JSON.stringify(body) : '';
   const pathWithQuery = `${apiPath}${q}`;
   const url = `${base}${pathWithQuery}`;
   const isPrivate = !apiPath.startsWith('/v2/products') && !apiPath.startsWith('/v2/tickers') && !apiPath.startsWith('/v2/history');
@@ -72,7 +93,8 @@ async function deltaDirectRequest(method, apiPath, query = '', body = null) {
     data = await res.json().catch(() => ({}));
   }
   if (status < 200 || status >= 300 || data.success === false) {
-    throw new Error(String(data?.error?.code || data?.error?.message || data?.message || `Delta HTTP ${status}`));
+    const rawCode = data?.error?.code || data?.error?.message || data?.message || `Delta HTTP ${status}`;
+    throw new Error(formatDeltaError(rawCode));
   }
   return data.result !== undefined ? data.result : data;
 }
@@ -107,8 +129,21 @@ export async function deltaApi(path, method = 'GET', body = null) {
   }
   if (path === '/api/delta/cancel_all' && body) {
     if (body.confirmed !== true) throw new Error('Explicit confirmation required.');
-    const result = await deltaDirectRequest('DELETE', '/v2/orders/all', '');
-    return { ok: true, result };
+    const open = await deltaDirectRequest('GET', '/v2/orders', '?state=open');
+    const list = Array.isArray(open) ? open : [];
+    if (!list.length) {
+      return { ok: true, result: { cancelledCount: 0, skipped: true, message: 'Delta Exchange par koi open order nahi hai.' } };
+    }
+    const productIds = [...new Set(list.map((o) => Number(o.product_id)).filter((id) => Number.isFinite(id) && id > 0))];
+    const results = [];
+    if (productIds.length) {
+      for (const pid of productIds) {
+        results.push(await deltaDirectRequest('DELETE', '/v2/orders/all', `?product_id=${pid}`));
+      }
+    } else {
+      results.push(await deltaDirectRequest('DELETE', '/v2/orders/all', ''));
+    }
+    return { ok: true, result: { cancelledCount: list.length, productIds, results } };
   }
   throw new Error(`Unsupported offline endpoint: ${path}`);
 }
@@ -203,8 +238,11 @@ export async function testGeminiKey(keyOverride = '') {
 
 export async function testActiveAiKey(provider = 'auto', keys = {}) {
   const prov = String(provider || 'auto').toLowerCase();
-  if (serverOnline && prov === 'gemini') {
-    return apiJson('/api/settings/test', { method: 'POST', body: JSON.stringify(keys.geminiApiKey ? { geminiApiKey: keys.geminiApiKey } : {}) });
+  if (serverOnline) {
+    return apiJson('/api/settings/test', {
+      method: 'POST',
+      body: JSON.stringify({ aiProvider: prov, ...keys }),
+    });
   }
   const lp = getLocalProviders();
   const gemK = (keys.geminiApiKey || getLocalGeminiKey()).trim();
