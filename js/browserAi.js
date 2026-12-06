@@ -193,18 +193,41 @@ function extractRestText(data) {
 }
 
 export async function testGeminiKey(keyOverride = '') {
-  if (serverOnline) {
-    return apiJson('/api/settings/test', { method: 'POST', body: JSON.stringify(keyOverride ? { geminiApiKey: keyOverride } : {}) });
+  return testActiveAiKey('gemini', { geminiApiKey: keyOverride });
+}
+
+export async function testActiveAiKey(provider = 'auto', keys = {}) {
+  const prov = String(provider || 'auto').toLowerCase();
+  if (serverOnline && prov === 'gemini') {
+    return apiJson('/api/settings/test', { method: 'POST', body: JSON.stringify(keys.geminiApiKey ? { geminiApiKey: keys.geminiApiKey } : {}) });
   }
-  const key = (keyOverride || getLocalGeminiKey()).trim();
-  if (!key) throw new Error('Enter GEMINI_API_KEY first');
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' },
-    body: JSON.stringify({ model: 'gemini-3.8-flash', input: [{ type: 'text', text: 'Reply OK.' }] }),
+  const lp = getLocalProviders();
+  const gemK = (keys.geminiApiKey || getLocalGeminiKey()).trim();
+  const oaiK = (keys.openaiApiKey || lp.openaiApiKey || '').trim();
+  const cldK = (keys.claudeApiKey || lp.claudeApiKey || '').trim();
+
+  if (prov === 'claude' || (prov === 'auto' && cldK)) {
+    if (!cldK) throw new Error('Anthropic Claude API Key (sk-ant-...) pehle daalein');
+    const { ok, status, d } = await aiPostJson('https://api.anthropic.com/v1/messages', { 'x-api-key': cldK, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, {
+      model: 'claude-sonnet-4-20250514', max_tokens: 16, messages: [{ role: 'user', content: 'Reply OK.' }],
+    });
+    if (!ok) throw new Error(d?.error?.message || `Claude HTTP ${status}`);
+    const txt = (d?.content || []).map((c) => c.text || '').join('').trim() || 'OK';
+    return { ok: true, model: 'claude-sonnet-4-20250514', reply: txt };
+  }
+  if (prov === 'openai' || (prov === 'auto' && oaiK)) {
+    if (!oaiK) throw new Error('OpenAI ChatGPT Key (sk-...) pehle daalein');
+    const { ok, status, d } = await aiPostJson('https://api.openai.com/v1/chat/completions', { Authorization: `Bearer ${oaiK}` }, {
+      model: 'gpt-4o-mini', max_tokens: 16, messages: [{ role: 'user', content: 'Reply OK.' }],
+    });
+    if (!ok) throw new Error(d?.error?.message || `OpenAI HTTP ${status}`);
+    return { ok: true, model: 'gpt-4o-mini', reply: (d?.choices?.[0]?.message?.content || 'OK').trim() };
+  }
+  if (!gemK) throw new Error('Koi AI API Key daalein (ya Pixel-Candle AI free chalayein)');
+  const { ok, status, d } = await aiPostJson('https://generativelanguage.googleapis.com/v1beta/interactions', { 'x-goog-api-key': gemK, 'Api-Revision': '2026-05-20' }, {
+    model: 'gemini-3.8-flash', input: [{ type: 'text', text: 'Reply OK.' }],
   });
-  const d = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(d.error?.message || `Gemini HTTP ${res.status}`);
+  if (!ok) throw new Error(d?.error?.message || `Gemini HTTP ${status}`);
   return { ok: true, model: 'gemini-3.8-flash', reply: extractRestText(d) || 'OK' };
 }
 

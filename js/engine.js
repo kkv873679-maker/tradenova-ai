@@ -69,6 +69,7 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
 
   const patterns = [];
   const c1 = candles[candles.length - 1], c2 = candles[candles.length - 2];
+  const last = c1;
   const b1 = Math.abs(c1.c - c1.o), r1 = Math.max(1e-9, c1.h - c1.l);
   if (b1 / r1 < 0.14) patterns.push({ name: 'Doji Indecision', bias: 'neutral' });
   if ((Math.min(c1.o, c1.c) - c1.l) > b1 * 2 && c1.c >= c1.o) patterns.push({ name: 'Bullish Hammer', bias: 'bull' });
