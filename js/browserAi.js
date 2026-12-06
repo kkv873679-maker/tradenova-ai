@@ -546,17 +546,30 @@ export async function journalAction(payload = null) {
       if (j.balance === 10000 && (!j.trades || !j.trades.length)) j.balance = DEMO_START;
     }
   } catch {}
+  j.balance = Number.isFinite(Number(j.balance)) ? Math.max(0, Number(j.balance)) : DEMO_START;
   const closeRec = (tr, exitRaw) => {
     const ex = Number(exitRaw || tr.entry);
     const pct = tr.direction === 'SHORT' ? (tr.entry - ex) / tr.entry : (ex - tr.entry) / tr.entry;
-    tr.pnl = Number((tr.sizeUsd * pct).toFixed(2));
+    const rawPnl = Number((tr.sizeUsd * pct).toFixed(2));
+    tr.pnl = Number.isFinite(rawPnl) ? rawPnl : 0;
     tr.exitPrice = ex;
     tr.status = 'CLOSED';
-    j.balance = Number((j.balance + tr.pnl).toFixed(2));
+    if (tr.marginDeducted) {
+      j.balance = Number((j.balance + Math.max(0, Number((tr.sizeUsd + tr.pnl).toFixed(2)))).toFixed(2));
+    } else {
+      j.balance = Math.max(0, Number((j.balance + tr.pnl).toFixed(2)));
+    }
   };
   let closedCount = 0;
   if (payload?.action === 'open') {
-    j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, sizeUsd: payload.sizeUsd || 1000, status: 'OPEN', pnl: 0 });
+    const sizeUsd = Number(payload.sizeUsd || 0);
+    const entry = Number(payload.entry || 0);
+    if (!Number.isFinite(sizeUsd) || sizeUsd <= 0) throw new Error('Trade amount $0 se bada daalein.');
+    if (!Number.isFinite(entry) || entry <= 0) throw new Error('Valid entry price chahiye.');
+    if (j.balance <= 0) throw new Error('Demo balance $0 hai — naya trade lagane ke liye "Reset $1M" dabaein.');
+    if (sizeUsd > j.balance) throw new Error(`Trade amount ($${sizeUsd.toLocaleString('en-US')}) bache Demo balance ($${j.balance.toLocaleString('en-US')}) se zyada hai! "MAX" chip dabaein.`);
+    j.balance = Number(Math.max(0, j.balance - sizeUsd).toFixed(2));
+    j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, entry, sizeUsd, marginDeducted: true, status: 'OPEN', pnl: 0 });
   } else if (payload?.action === 'close') {
     const tr = j.trades.find((x) => x.id === payload.id && x.status === 'OPEN');
     if (tr) { closeRec(tr, payload.exitPrice); closedCount = 1; }
@@ -568,8 +581,11 @@ export async function journalAction(payload = null) {
         closedCount++;
       }
     });
+  } else if (payload?.action === 'reset_zero') {
+    j = { balance: 0, trades: [] };
   } else if (payload?.action === 'reset') {
-    j = { balance: DEMO_START, trades: [] };
+    const target = payload.balance !== undefined ? Number(payload.balance) : DEMO_START;
+    j = { balance: Number.isFinite(target) ? Math.max(0, Number(target.toFixed(2))) : DEMO_START, trades: [] };
   }
   try { localStorage.setItem(LS_JOURNAL, JSON.stringify(j)); } catch {}
   return { ...j, closedCount };
