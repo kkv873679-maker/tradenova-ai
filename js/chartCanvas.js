@@ -43,6 +43,26 @@ export function renderCandlestickChart(canvas, candles, analysis, openTrades = [
     ctx.fillText(p >= 100 ? p.toFixed(1) : p.toFixed(4), plotW + 6, y + 4);
   }
 
+  // Smart Money Order Blocks (OB) & Untouched FVG Zones from Market Lab engine
+  if (analysis?.smc) {
+    (analysis.smc.orderBlocks || []).slice(-2).forEach((ob) => {
+      const yTop = toY(ob.hi), yBot = toY(ob.lo);
+      ctx.fillStyle = ob.dir === 'bull' ? 'rgba(14, 203, 129, 0.16)' : 'rgba(246, 70, 93, 0.16)';
+      ctx.fillRect(plotW * 0.25, Math.min(yTop, yBot), plotW * 0.75, Math.max(5, Math.abs(yBot - yTop)));
+      ctx.fillStyle = ob.dir === 'bull' ? '#0ecb81' : '#f6465d';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillText(ob.dir === 'bull' ? 'OB+ DEMAND' : 'OB- SUPPLY', plotW * 0.26, Math.min(yTop, yBot) + 9);
+    });
+    (analysis.smc.fvgs || []).slice(-1).forEach((fvg) => {
+      const yTop = toY(fvg.high), yBot = toY(fvg.low);
+      ctx.fillStyle = 'rgba(0, 229, 255, 0.12)';
+      ctx.fillRect(plotW * 0.45, Math.min(yTop, yBot), plotW * 0.55, Math.max(4, Math.abs(yBot - yTop)));
+      ctx.fillStyle = '#00e5ff';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillText('FVG', plotW * 0.46, Math.min(yTop, yBot) + 9);
+    });
+  }
+
   // Trade Setup TP/SL Shaded Position Zone
   if (analysis?.tradeSetup && analysis.direction !== 'NEUTRAL') {
     const yE = toY(analysis.tradeSetup.entry);

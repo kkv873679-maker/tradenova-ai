@@ -226,7 +226,7 @@ function renderSignalVerdict(a) {
   document.getElementById('btnScanQuickSell').onclick = () => quickScannerDemoTrade('SHORT', a);
   document.getElementById('btnAskScannerAi').onclick = () => {
     document.querySelector('#bottomNav .nav-btn[data-tab="tabMentor"]').click();
-    sendChatToAi(`${state.symbol} (${state.interval}) par upar jayega ya neeche? Buy karu ya Sell?`, els.mentorThread);
+    sendChatToAi(`${state.symbol} (${state.interval}) par sabse best trade kya ho sakta hai?`, els.mentorThread);
   };
 
   document.getElementById('btnTakePaper').onclick = () => {
@@ -239,10 +239,12 @@ function renderSignalVerdict(a) {
   };
 
   const m = a.metrics;
+  const smcEv = a.smc?.lastEvent ? `${a.smc.lastEvent.type} ${a.smc.lastEvent.dir.toUpperCase()}` : 'Range';
+  const obCnt = a.smc?.orderBlocks?.length || 0;
   els.metricsGrid.innerHTML = `
+    <div class="metric-tile"><small>Smart Money (SMC)</small><strong style="color:${a.smc?.bias === 'BULLISH' ? '#0ecb81' : a.smc?.bias === 'BEARISH' ? '#f6465d' : '#f0b90b'}">${smcEv} • ${obCnt} OB</strong></div>
     <div class="metric-tile"><small>RSI (14) &amp; Volume</small><strong style="color:${m.rsi14 > 70 ? '#f6465d' : m.rsi14 < 30 ? '#0ecb81' : '#fff'}">${m.rsi14} • ${m.volRatio || 1}x Vol</strong></div>
-    <div class="metric-tile"><small>MACD Histogram</small><strong style="color:${m.macdHist >= 0 ? '#0ecb81' : '#f6465d'}">${m.macdHist}</strong></div>
-    <div class="metric-tile"><small>EMA 9 / 21</small><strong>${m.ema9} / ${m.ema21}</strong></div>
+    <div class="metric-tile"><small>MACD &amp; EMA 9/21</small><strong style="color:${m.macdHist >= 0 ? '#0ecb81' : '#f6465d'}">${m.macdHist} • ${m.ema9}</strong></div>
     <div class="metric-tile"><small>Support / Resistance</small><strong>${m.support} / ${m.resistance}</strong></div>
   `;
 }
@@ -353,6 +355,8 @@ async function sendChatToAi(qText, threadEl = els.mentorThread) {
         signal: state.analysis.signal, directCall: state.analysis.directCall,
         upChance: state.analysis.upChance, downChance: state.analysis.downChance,
         rsi: state.analysis.metrics.rsi14,
+        smc: state.analysis.smc || null,
+        tradeSetup: state.analysis.tradeSetup || null,
       } : null,
       vision: state.visionAnalysis ? {
         signal: state.visionAnalysis.signal, directCall: state.visionAnalysis.directCall,
