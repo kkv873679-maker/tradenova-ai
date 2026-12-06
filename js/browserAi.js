@@ -115,34 +115,108 @@ export async function analyzeChartScreenshot({ imageBase64, style, language, not
     if (res.ok && m) return { ok: true, engine: 'gemini-3.8-flash', ...JSON.parse(m[0]) };
   }
 
-  // Browser Offline Pixel Vision Fallback
+  // Browser Pixel-to-Candle Reconstructor Fallback (zero API key needed)
   const c = document.createElement('canvas');
-  c.width = 160; c.height = 120;
+  const rw = 220, rh = 160;
+  c.width = rw; c.height = rh;
   const ctx = c.getContext('2d');
-  ctx.drawImage(imgElement, 0, 0, 160, 120);
-  const px = ctx.getImageData(0, 16, 140, 86).data;
-  let bull = 0, bear = 0;
-  for (let i = 0; i < px.length; i += 4) {
-    const r = px[i], g = px[i + 1], b = px[i + 2];
-    if (g > r + 24 && g > b + 15 && g > 70) bull++;
-    else if (r > g + 24 && r > b + 15 && r > 70) bear++;
+  ctx.drawImage(imgElement, 0, 0, rw, rh);
+  const imgData = ctx.getImageData(0, 0, rw, rh).data;
+
+  const y0 = Math.floor(rh * 0.17), y1 = Math.floor(rh * 0.77);
+  const x0 = Math.floor(rw * 0.08), x1 = Math.floor(rw * 0.80);
+  const roiH = Math.max(1, y1 - y0);
+
+  const candles = [];
+  let x = x0;
+  while (x < x1) {
+    let bCol = 0, rCol = 0;
+    for (let y = y0; y < y1; y++) {
+      const idx = (y * rw + x) * 4;
+      const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+      if (g > r + 22 && g > b + 14 && g > 72) bCol++;
+      else if (r > g + 22 && r > b + 14 && r > 72) rCol++;
+    }
+    if (bCol + rCol < 3) { x++; continue; }
+    let bSum = 0, rSum = 0, topY = roiH, botY = 0;
+    const xs = x;
+    while (x < x1 && (x - xs) < 8) {
+      let colAct = 0;
+      for (let y = y0; y < y1; y++) {
+        const idx = (y * rw + x) * 4;
+        const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+        const isBullPx = g > r + 22 && g > b + 14 && g > 72;
+        const isBearPx = r > g + 22 && r > b + 14 && r > 72;
+        if (isBullPx) { bSum++; colAct++; topY = Math.min(topY, y - y0); botY = Math.max(botY, y - y0); }
+        else if (isBearPx) { rSum++; colAct++; topY = Math.min(topY, y - y0); botY = Math.max(botY, y - y0); }
+      }
+      if (colAct < 2) break;
+      x++;
+    }
+    if (topY <= botY) {
+      const highP = 100 * (1 - topY / roiH);
+      const lowP = 100 * (1 - botY / roiH);
+      const midP = (highP + lowP) * 0.5;
+      const bull = bSum >= rSum;
+      candles.push({ o: midP, h: highP, l: lowP, c: bull ? midP + (highP - lowP) * 0.3 : midP - (highP - lowP) * 0.3, bull, span: highP - lowP });
+    }
   }
-  const signal = bull > bear * 1.15 ? 'BUY (Bullish Bias)' : bear > bull * 1.15 ? 'SELL (Bearish Bias)' : 'WAIT (Consolidation)';
+
+  const recent = candles.slice(-16);
+  const flashAnomaly = candles.some((k) => k.span > 38);
+  const rHigh = Math.max(...recent.map((k) => k.h), 60);
+  const rLow = Math.min(...recent.map((k) => k.l), 40);
+  const cur = candles[candles.length - 1] || { c: 50, bull: true };
+  const bullRecent = recent.slice(-6).filter((k) => k.bull).length;
+  const bearRecent = Math.max(0, recent.slice(-6).length - bullRecent);
+  const posInRange = (cur.c - rLow) / Math.max(5, rHigh - rLow);
+  const isBin = /bin|1m/i.test(style || '');
+
+  // Micro RSI
+  let gains = 0, losses = 0;
+  for (let i = Math.max(1, candles.length - 8); i < candles.length; i++) {
+    const d = candles[i].c - candles[i - 1].c;
+    if (d > 0) gains += d; else losses -= d;
+  }
+  const chartRsi = losses < 0.01 ? (gains > 0 ? 85 : 50) : Number((100 - 100 / (1 + gains / losses)).toFixed(1));
+
+  let signal = isBin ? 'WAIT ⏸ (Sideways)' : 'WAIT (Range)';
+  let conf = 55;
+  const rng = Math.max(5, rHigh - rLow);
+  const hasPriorCeiling = bearRecent >= 1 && recent.slice(0, -2).some((k) => k.h >= rHigh - rng * 0.14);
+  if (posInRange > 0.86 && cur.bull && hasPriorCeiling) {
+    signal = isBin ? 'WAIT ⏸ (At Resistance)' : 'WAIT (Resistance Test)';
+    conf = 58;
+  } else if (cur.bull && bullRecent >= 4 && (!hasPriorCeiling || posInRange < 0.84)) {
+    signal = isBin ? 'CALL ↗ (Up Bias)' : 'BUY (Bullish Bias)';
+    conf = flashAnomaly ? 59 : 71;
+  } else if (!cur.bull && bearRecent >= 4 && posInRange > 0.18) {
+    signal = isBin ? 'PUT ↘ (Down Bias)' : 'SELL (Bearish Bias)';
+    conf = flashAnomaly ? 59 : 71;
+  }
+
+  const resY = Number((0.17 + (1 - rHigh / 100) * 0.6).toFixed(2));
+  const supY = Number((0.17 + (1 - rLow / 100) * 0.6).toFixed(2));
+  const entryY = Number(Math.max(0.19, Math.min(0.75, 0.17 + (1 - cur.c / 100) * 0.6)).toFixed(2));
+
   return {
     ok: true,
-    engine: 'browser-pixel-vision',
+    engine: 'browser-pixel-candle-ai',
     signal,
-    confidence: bull === bear ? 50 : 66,
-    trend: bull >= bear ? 'Green Candle Dominance' : 'Red Candle Dominance',
-    patterns: ['Pixel Momentum Scan', 'Visual Zone Mapping'],
-    entryZone: 'Breakout candle close ke baad entry karein',
-    stopLoss: 'Nearest Swing Low/High ke bahar',
-    takeProfit1: '1 : 1.5 Target',
+    confidence: conf,
+    candlesExtracted: candles.length,
+    chartRsi,
+    flashAnomaly,
+    trend: bullRecent >= bearRecent ? 'Short-Term Bullish Push' : 'Short-Term Bearish Pull',
+    patterns: [flashAnomaly ? 'Flash Spike Warning' : 'Candle Pixel Structure', posInRange > 0.85 ? 'Resistance Touch' : 'Range Swing'],
+    entryZone: posInRange > 0.85 ? 'Resistance breakout ya rejection close par' : 'Next candle confirmation open',
+    stopLoss: isBin ? '1-Min Expiry Close' : 'Nearest Swing ke bahar',
+    takeProfit1: isBin ? '1m-2m Direction Hold' : '1 : 1.5 Target',
     takeProfit2: '1 : 2.5 Target',
-    riskReward: '1 : 2.0',
-    visualOverlay: { entryY: 0.5, slY: bull >= bear ? 0.64 : 0.36, tpY: bull >= bear ? 0.28 : 0.72, resY: 0.22, supY: 0.76 },
-    checklist: ['Candle close ka wait karein', '1%-2% se zyada risk na lein', 'Stop-Loss zaroor lagayein'],
-    explanation: `Offline Browser Scanner: ${bull} green vs ${bear} red candle pixels detect hue. Exact chart price levels & candlestick patterns padhne ke liye Connect tab mein GEMINI_API_KEY daalein.`,
+    riskReward: isBin ? 'Fixed Payout' : '1 : 2.0',
+    visualOverlay: { entryY, slY: Math.min(0.79, entryY + 0.11), tpY: Math.max(0.18, entryY - 0.16), resY, supY },
+    checklist: ['Resistance touch par turant entry na lein', 'Max 1%-2% risk rakhein', 'Full price OCR ke liye Connect tab mein Free Gemini Key daalein'],
+    explanation: `Pixel-to-Candle AI (${candles.length} candles, RSI ${chartRsi}): ${bullRecent} Green vs ${bearRecent} Red recent candles.${flashAnomaly ? ' ⚠️ Sudden sharp spike detected!' : ''}`,
   };
 }
 

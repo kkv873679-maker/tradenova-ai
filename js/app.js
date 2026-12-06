@@ -178,18 +178,23 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
     });
     renderVisionOverlay(els.visionCanvas, state.uploadedImg, res.visualOverlay);
     const sig = String(res.signal || 'WAIT');
-    const cls = /BUY/i.test(sig) ? 'buy' : /SELL/i.test(sig) ? 'sell' : 'wait';
+    const cls = /BUY|CALL/i.test(sig) ? 'buy' : /SELL|PUT/i.test(sig) ? 'sell' : 'wait';
+    const metaBadges = [
+      res.candlesExtracted ? `<div class="metric-tile"><small>Candles Scanned</small><strong>${res.candlesExtracted}</strong></div>` : '',
+      res.chartRsi ? `<div class="metric-tile"><small>Chart RSI</small><strong>${res.chartRsi}</strong></div>` : '',
+    ].filter(Boolean).join('');
     els.visionResult.innerHTML = `
       <div class="signal-card">
         <div class="signal-header">
           <span class="verdict-pill ${cls}">${sig}</span>
           <span class="conf-badge">${res.engine} • <b>${res.confidence || 65}%</b></span>
         </div>
+        ${metaBadges ? `<div class="metrics-grid" style="margin-bottom:8px;">${metaBadges}</div>` : ''}
         <div class="levels-grid">
           <div class="lvl-box"><small>Entry Zone</small><strong>${res.entryZone}</strong></div>
-          <div class="lvl-box sl"><small>Stop-Loss</small><strong>${res.stopLoss}</strong></div>
-          <div class="lvl-box tp"><small>Target 1</small><strong>${res.takeProfit1}</strong></div>
-          <div class="lvl-box tp"><small>Risk : Reward</small><strong>${res.riskReward || '1 : 2'}</strong></div>
+          <div class="lvl-box sl"><small>Stop-Loss / Invalidation</small><strong>${res.stopLoss}</strong></div>
+          <div class="lvl-box tp"><small>Target / Expiry</small><strong>${res.takeProfit1}</strong></div>
+          <div class="lvl-box tp"><small>Risk / Payout</small><strong>${res.riskReward || '1 : 2'}</strong></div>
         </div>
         <div class="advice-banner">${res.explanation}</div>
         <ul class="reasons-list">${(res.checklist || []).map((c) => `<li>${c}</li>`).join('')}</ul>
