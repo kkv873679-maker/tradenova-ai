@@ -185,7 +185,11 @@ export async function fetchMarketAndScan(symbol = 'BTCUSDT', interval = '15m') {
     return apiJson(`/api/market/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`);
   }
   const sym = String(symbol || 'BTCUSDT').toUpperCase();
-  const deltaPairs = new Set(['BTCUSD', 'BTCUSDT', 'ETHUSD', 'ETHUSDT', 'SOLUSD', 'SOLUSDT', 'BNBUSD', 'BNBUSDT', 'XRPUSD', 'XRPUSDT']);
+  const deltaPairs = new Set([
+    'BTCUSD', 'BTCUSDT', 'ETHUSD', 'ETHUSDT', 'SOLUSD', 'SOLUSDT',
+    'BNBUSD', 'BNBUSDT', 'XRPUSD', 'XRPUSDT', 'DOGEUSD', 'DOGEUSDT',
+    'ADAUSD', 'ADAUSDT', 'AVAXUSD', 'AVAXUSDT',
+  ]);
   if (deltaPairs.has(sym)) {
     const dSym = sym.endsWith('USDT') ? `${sym.slice(0, -4)}USD` : sym;
     const stepMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
@@ -547,13 +551,15 @@ export async function journalAction(payload = null) {
     }
   } catch {}
   j.balance = Number.isFinite(Number(j.balance)) ? Math.max(0, Number(j.balance)) : DEMO_START;
-  const closeRec = (tr, exitRaw) => {
+  const closeRec = (tr, exitRaw, closeReason = '') => {
     const ex = Number(exitRaw || tr.entry);
+    const lev = Math.min(25, Math.max(1, Number(tr.leverage || 1)));
     const pct = tr.direction === 'SHORT' ? (tr.entry - ex) / tr.entry : (ex - tr.entry) / tr.entry;
-    const rawPnl = Number((tr.sizeUsd * pct).toFixed(2));
+    const rawPnl = Number((tr.sizeUsd * lev * pct).toFixed(2));
     tr.pnl = Number.isFinite(rawPnl) ? rawPnl : 0;
     tr.exitPrice = ex;
     tr.status = 'CLOSED';
+    if (closeReason) tr.closeReason = String(closeReason);
     if (tr.marginDeducted) {
       j.balance = Number((j.balance + Math.max(0, Number((tr.sizeUsd + tr.pnl).toFixed(2)))).toFixed(2));
     } else {
@@ -564,15 +570,16 @@ export async function journalAction(payload = null) {
   if (payload?.action === 'open') {
     const sizeUsd = Number(payload.sizeUsd || 0);
     const entry = Number(payload.entry || 0);
+    const leverage = Math.min(25, Math.max(1, Math.round(Number(payload.leverage || 1))));
     if (!Number.isFinite(sizeUsd) || sizeUsd <= 0) throw new Error('Trade amount $0 se bada daalein.');
     if (!Number.isFinite(entry) || entry <= 0) throw new Error('Valid entry price chahiye.');
     if (j.balance <= 0) throw new Error('Demo balance $0 hai — naya trade lagane ke liye "Reset $1M" dabaein.');
     if (sizeUsd > j.balance) throw new Error(`Trade amount ($${sizeUsd.toLocaleString('en-US')}) bache Demo balance ($${j.balance.toLocaleString('en-US')}) se zyada hai! "MAX" chip dabaein.`);
     j.balance = Number(Math.max(0, j.balance - sizeUsd).toFixed(2));
-    j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, entry, sizeUsd, marginDeducted: true, status: 'OPEN', pnl: 0 });
+    j.trades.unshift({ id: `tr_${Date.now().toString(36)}`, ...payload, entry, sizeUsd, leverage, marginDeducted: true, status: 'OPEN', pnl: 0 });
   } else if (payload?.action === 'close') {
     const tr = j.trades.find((x) => x.id === payload.id && x.status === 'OPEN');
-    if (tr) { closeRec(tr, payload.exitPrice); closedCount = 1; }
+    if (tr) { closeRec(tr, payload.exitPrice, payload.closeReason || ''); closedCount = 1; }
   } else if (payload?.action === 'close_all') {
     const priceMap = payload.prices && typeof payload.prices === 'object' ? payload.prices : {};
     j.trades.forEach((tr) => {

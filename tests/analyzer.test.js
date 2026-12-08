@@ -32,11 +32,17 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.10');
+  assert.equal(data.version, '1.1.11');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.10`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.11`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
+
+  // Settings tab must be removed from public/index.html per user request
+  const htmlRes = await fetch(`${baseUrl}/`);
+  const htmlTxt = await htmlRes.text();
+  assert.equal(htmlTxt.includes('tabSettings'), false);
+  assert.equal(htmlTxt.includes('data-icon="settings"'), false);
 
   // Browser engine.js runtime check (catches any ReferenceError in public/js/engine.js)
   const engSrc = require('node:fs').readFileSync(path.join(__dirname, '../public/js/engine.js'), 'utf8').replace(/^export\s+/gm, '') + '\nmodule.exports = { analyzeCandlesClient, generatePracticeCandlesClient };';
@@ -181,6 +187,28 @@ test('screenshot offline vision analyzer, mentor coach, and paper journal endpoi
   });
   const resetData = await resetRes.json();
   assert.equal(resetData.balance, 1000000);
+
+  // Leverage + closeReason support check: $1000 at 5x with +2% price move = +$100 profit
+  const levOpen = await (await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'open', symbol: 'DOGEUSDT', direction: 'LONG', entry: 0.1, stopLoss: 0.095, takeProfit: 0.102, sizeUsd: 1000, leverage: 5 }),
+  })).json();
+  assert.equal(levOpen.balance, 999000);
+  const levClose = await (await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'close', id: levOpen.trades[0].id, exitPrice: 0.102, closeReason: '🎯 TP Hit' }),
+  })).json();
+  assert.equal(levClose.trades[0].pnl, 100);
+  assert.equal(levClose.trades[0].closeReason, '🎯 TP Hit');
+  assert.equal(levClose.balance, 1000100);
+
+  await fetch(`${baseUrl}/api/journal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'reset' }),
+  });
 
   // Live Delta Order & Cancel All safety guards require explicit confirmed === true
   const deltaBlocked = await fetch(`${baseUrl}/api/delta/order`, {

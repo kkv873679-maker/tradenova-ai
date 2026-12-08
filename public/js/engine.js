@@ -180,7 +180,7 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
 }
 
 export function generatePracticeCandlesClient(symbol = 'NIFTY50', interval = '15m', count = 100) {
-  const bases = { NIFTY50: 24350, BANKNIFTY: 52400, XAUUSD: 2650, BTCUSDT: 94200, ETHUSDT: 3480, SOLUSDT: 218 };
+  const bases = { NIFTY50: 24350, BANKNIFTY: 52400, XAUUSD: 2650, BTCUSDT: 94200, ETHUSDT: 3480, SOLUSDT: 218, BNBUSDT: 615, XRPUSDT: 0.79, DOGEUSDT: 0.048, ADAUSDT: 0.13, AVAXUSDT: 5.6 };
   let p = bases[symbol] || 1000;
   const vol = p * 0.0028;
   const out = [];

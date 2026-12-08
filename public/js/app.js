@@ -2,7 +2,6 @@ import { renderCandlestickChart, renderVisionOverlay } from './chartCanvas.js';
 import {
   analyzeCandlesClient,
   analyzeChartScreenshot,
-  apiJson,
   askMentorQuestion,
   checkServerHealth,
   deltaApi,
@@ -10,18 +9,11 @@ import {
   generatePracticeCandlesClient,
   getLocalDeltaCreds,
   getLocalGeminiKey,
-  getLocalProviders,
-  isServerOnline,
   journalAction,
-  setLocalDeltaCreds,
-  setLocalGeminiKey,
-  setLocalProviders,
-  testActiveAiKey,
-  testGeminiKey,
 } from './browserAi.js';
 import { svgIcon } from './icons.js';
 
-const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'NIFTY50', 'BANKNIFTY', 'XAUUSD'];
+const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT', 'NIFTY50', 'BANKNIFTY', 'XAUUSD'];
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
 const state = {
@@ -32,6 +24,9 @@ const state = {
   visionAnalysis: null,
   chatHistory: [],
   tvMode: false,
+  autoRefresh: true,
+  soundAlerts: true,
+  lastAlertSig: '',
   pendingDeltaOrder: null,
   allTrades: [],
   balance: 1000000,
@@ -41,6 +36,33 @@ const state = {
   uploadedImg: null,
   language: 'Hinglish',
 };
+
+function fmtPx(v) {
+  const n = Number(v || 0);
+  if (n >= 1000) return Number(n.toFixed(2));
+  if (n >= 1) return Number(n.toFixed(3));
+  return Number(n.toFixed(5));
+}
+
+function playChime(positive = true) {
+  if (!state.soundAlerts) return;
+  try {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    const c = new Ctor();
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(positive ? 660 : 280, c.currentTime);
+    if (positive) osc.frequency.setValueAtTime(880, c.currentTime + 0.08);
+    g.gain.setValueAtTime(0.06, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.22);
+    osc.connect(g);
+    g.connect(c.destination);
+    osc.start();
+    osc.stop(c.currentTime + 0.24);
+  } catch {}
+}
 
 const els = {
   feedBadge: document.getElementById('feedBadge'),
@@ -118,8 +140,9 @@ function syncHeaderPortfolioStrip() {
   let openPnl = 0;
   open.forEach((tr) => {
     const px = getLivePriceForTrade(tr);
+    const lev = Math.min(25, Math.max(1, Number(tr.leverage || 1)));
     const pct = tr.direction === 'SHORT' ? (tr.entry - px) / tr.entry : (px - tr.entry) / tr.entry;
-    openPnl += Number(tr.sizeUsd || 1000) * pct;
+    openPnl += Number(tr.sizeUsd || 1000) * lev * pct;
   });
   const balNum = Number(state.balance ?? 1000000);
   const balFmt = `$${balNum.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
@@ -180,8 +203,17 @@ async function runMarketScan() {
     document.getElementById('calcSl').value = a.tradeSetup.stopLoss;
     document.getElementById('trEntry').value = a.tradeSetup.entry;
     document.getElementById('trSl').value = a.tradeSetup.stopLoss;
+    const tpEl = document.getElementById('trTp');
+    if (tpEl) tpEl.value = a.tradeSetup.takeProfit1;
     if (state.tvMode) loadTradingViewWidget();
     updateCalc();
+
+    await checkAutoSlTp(state.symbol, Number(a.price));
+    const sigKey = `${state.symbol}:${state.interval}:${a.signal}`;
+    if (/STRONG/i.test(String(a.signal || '')) && state.lastAlertSig !== sigKey) {
+      state.lastAlertSig = sigKey;
+      playChime(true);
+    }
   } catch (err) {
     showToast(err.message);
   }
@@ -321,8 +353,20 @@ document.getElementById('btnAnalyzeShot').onclick = async () => {
         </div>
         <div class="advice-banner">${res.explanation}</div>
         <ul class="reasons-list">${(res.checklist || []).map((c) => `<li>${c}</li>`).join('')}</ul>
+        <button id="btnVisionTrade" class="btn-primary" style="width:100%;margin-top:8px;">⚡ Trade This Chart Setup ($1M Demo)</button>
       </div>
     `;
+    document.getElementById('btnVisionTrade').onclick = () => {
+      const ePx = parseFloat(String(res.entryZone || '').replace(/[^0-9.]/g, '')) || Number(state.analysis?.price || 94000);
+      const sPx = parseFloat(String(res.stopLoss || '').replace(/[^0-9.]/g, '')) || fmtPx(ePx * 0.985);
+      const tPx = parseFloat(String(res.takeProfit1 || '').replace(/[^0-9.]/g, '')) || fmtPx(ePx * 1.03);
+      document.getElementById('trEntry').value = ePx;
+      document.getElementById('trSl').value = sPx;
+      const tpEl = document.getElementById('trTp');
+      if (tpEl) tpEl.value = tPx;
+      document.querySelector('#bottomNav .nav-btn[data-tab="tabPaper"]').click();
+      showToast('Vision Setup Trade Ticket mein load ho gaya!');
+    };
     els.visionChatCard.classList.remove('hidden');
     els.visionChatThread.innerHTML = '';
     appendChatBubble(els.visionChatThread, 'ai', `Chart scan complete! Abhi lean: ${res.directCall || sig} (${res.upChance ?? 55}% Upar vs ${res.downChance ?? 45}% Neeche). Is chart par kuch bhi poochhein!`);
@@ -429,6 +473,31 @@ document.getElementById('btnModeTv').onclick = () => {
   loadTradingViewWidget();
 };
 
+async function checkAutoSlTp(sym, livePx) {
+  if (!Number.isFinite(livePx) || livePx <= 0 || !state.allTrades?.length) return;
+  const actNorm = sym.replace(/USDT$/, 'USD');
+  const openMatches = state.allTrades.filter((t) => t.status === 'OPEN' && t.symbol.replace(/USDT$/, 'USD') === actNorm);
+  let touched = false;
+  for (const tr of openMatches) {
+    const isBuy = tr.direction !== 'SHORT';
+    const sl = Number(tr.stopLoss || 0);
+    const tp = Number(tr.takeProfit || 0);
+    const hitTp = tp > 0 && (isBuy ? livePx >= tp : livePx <= tp);
+    const hitSl = sl > 0 && (isBuy ? livePx <= sl : livePx >= sl);
+    if (hitTp || hitSl) {
+      try {
+        const px = hitTp ? tp : sl;
+        const reason = hitTp ? '🎯 TP Hit' : '🛑 SL Hit';
+        await journalAction({ action: 'close', id: tr.id, exitPrice: px, closeReason: reason });
+        playChime(hitTp);
+        showToast(`${reason}! ${tr.symbol} @ ${px}`);
+        touched = true;
+      } catch {}
+    }
+  }
+  if (touched) await renderPaperTab();
+}
+
 async function quickScannerDemoTrade(direction, a) {
   try {
     const curBal = Number(state.balance ?? 0);
@@ -438,9 +507,10 @@ async function quickScannerDemoTrade(direction, a) {
       symbol: state.symbol,
       direction,
       entry: a.tradeSetup.entry,
-      stopLoss: direction === 'LONG' ? a.tradeSetup.stopLoss : Number((a.price * 1.015).toFixed(2)),
-      takeProfit: direction === 'LONG' ? a.tradeSetup.takeProfit1 : Number((a.price * 0.975).toFixed(2)),
+      stopLoss: direction === 'LONG' ? a.tradeSetup.stopLoss : fmtPx(a.price * 1.015),
+      takeProfit: direction === 'LONG' ? a.tradeSetup.takeProfit1 : fmtPx(a.price * 0.975),
       sizeUsd: sz,
+      leverage: Number(document.getElementById('trLeverage')?.value || 1),
     });
     showToast(`$${sz.toLocaleString('en-US')} ${direction} opened on ${state.symbol}!`);
     await renderPaperTab();
@@ -479,12 +549,15 @@ async function renderPaperTab() {
     const isBuy = tr.direction !== 'SHORT';
     row.style.borderLeft = `3px solid ${isBuy ? '#0ecb81' : '#f6465d'}`;
     const livePx = getLivePriceForTrade(tr);
+    const lev = Math.min(25, Math.max(1, Number(tr.leverage || 1)));
     const livePct = isBuy ? (livePx - tr.entry) / tr.entry : (tr.entry - livePx) / tr.entry;
-    const liveUsdPnl = Number(((tr.sizeUsd || 1000) * livePct).toFixed(2));
+    const liveUsdPnl = Number(((tr.sizeUsd || 1000) * lev * livePct).toFixed(2));
     const timeTxt = tr.createdAt ? new Date(tr.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const levBadge = lev > 1 ? ` • <span style="color:#f0b90b;">${lev}x</span>` : '';
+    const reasonTag = tr.closeReason ? ` • ${tr.closeReason}` : '';
     row.innerHTML = `
       <div style="flex:1;">
-        <strong>${isBuy ? '🟢 BUY' : '🔴 SELL'} ${tr.symbol} • $${tr.sizeUsd} <small style="color:#8a97ad;">(${tr.status}${timeTxt ? ' ' + timeTxt : ''})</small></strong>
+        <strong>${isBuy ? '🟢 BUY' : '🔴 SELL'} ${tr.symbol} • $${tr.sizeUsd}${levBadge} <small style="color:#8a97ad;">(${tr.status}${reasonTag}${timeTxt ? ' ' + timeTxt : ''})</small></strong>
         <div class="muted-txt">Entry: <b>${tr.entry}</b> | Live: <b>${livePx}</b></div>
         <div class="muted-txt">SL: ${tr.stopLoss} | Target: ${tr.takeProfit}</div>
         ${tr.status === 'OPEN' ? `<div style="font-size:12px;font-weight:800;margin-top:2px;color:${liveUsdPnl >= 0 ? '#0ecb81' : '#f6465d'};">Live P&L: ${liveUsdPnl >= 0 ? '+' : ''}$${liveUsdPnl}</div>` : ''}
@@ -540,11 +613,13 @@ async function submitInAppOrder(side) {
   const mode = document.getElementById('trAccountMode').value;
   const symbol = document.getElementById('trSymbol').value;
   const orderType = document.getElementById('trOrderType').value;
+  const leverage = Math.min(25, Math.max(1, Number(document.getElementById('trLeverage')?.value || 1)));
   const size = Number(document.getElementById('trSize').value || 0);
   const entry = Number(document.getElementById('trEntry').value || state.analysis?.price || 94000);
-  const sl = Number(document.getElementById('trSl').value || (side === 'buy' ? entry * 0.985 : entry * 1.015));
+  const sl = Number(document.getElementById('trSl').value || fmtPx(side === 'buy' ? entry * 0.985 : entry * 1.015));
   const dist = Math.max(entry * 0.005, Math.abs(entry - sl));
-  const tp = Number((side === 'buy' ? entry + dist * 2 : entry - dist * 2).toFixed(2));
+  const autoTp = fmtPx(side === 'buy' ? entry + dist * 2 : Math.max(entry * 0.05, entry - dist * 2));
+  const tp = Number(document.getElementById('trTp')?.value || autoTp);
 
   if (mode === 'demo') {
     try {
@@ -556,8 +631,9 @@ async function submitInAppOrder(side) {
         stopLoss: sl,
         takeProfit: tp,
         sizeUsd: size,
+        leverage,
       });
-      showToast(`Demo ${side.toUpperCase()} ($${size.toLocaleString('en-US')}) open! Bacha Paisa: $${Number(res.balance ?? 0).toLocaleString('en-US')}`);
+      showToast(`Demo ${side.toUpperCase()} ($${size.toLocaleString('en-US')} • ${leverage}x) open! Bacha Paisa: $${Number(res.balance ?? 0).toLocaleString('en-US')}`);
       renderPaperTab();
     } catch (err) {
       showToast(err.message);
@@ -643,102 +719,41 @@ document.getElementById('btnResetPaper').onclick = async () => {
   }
 };
 
-// TAB 5: DELTA EXCHANGE & MULTI-AI CONNECTORS
+// DELTA BACKGROUND SYNC & SCANNER AUTO-REFRESH (SETTINGS TAB REMOVED PER USER)
 async function syncDeltaAccountView() {
-  const msg = document.getElementById('deltaStatusMsg');
   const liveBox = document.getElementById('deltaLiveBox');
-  msg.textContent = 'Syncing Delta Exchange wallet...';
+  if (!liveBox) return;
   try {
     const acc = await deltaApi('/api/delta/account', 'GET');
     const balTxt = (acc.balances || []).map((b) => `${b.asset_symbol || b.asset_id}: ${Number(b.available_balance || 0).toFixed(4)}`).join(' | ') || '0 USD';
-    msg.style.color = '#0ecb81';
-    msg.textContent = `Connected (${acc.env})! Wallet: ${balTxt} • Open Orders: ${(acc.openOrders || []).length}`;
-    if (liveBox) liveBox.textContent = `Delta (${acc.env}) Balance: ${balTxt}`;
+    liveBox.textContent = `Delta (${acc.env}) Wallet: ${balTxt} • Open Orders: ${(acc.openOrders || []).length}`;
   } catch (err) {
-    msg.style.color = '#f6465d';
-    msg.textContent = err.message;
+    liveBox.textContent = `Auto SL/TP Monitor Active • ${err.message}`;
   }
 }
 
-document.getElementById('btnSaveDelta').onclick = async () => {
-  const deltaEnv = document.getElementById('inpDeltaEnv').value;
-  const deltaApiKey = document.getElementById('inpDeltaKey').value.trim();
-  const deltaApiSecret = document.getElementById('inpDeltaSecret').value.trim();
-  setLocalDeltaCreds({
-    env: deltaEnv,
-    ...(deltaApiKey ? { apiKey: deltaApiKey } : {}),
-    ...(deltaApiSecret ? { apiSecret: deltaApiSecret } : {}),
-  });
-  if (isServerOnline()) {
-    await apiJson('/api/settings', {
-      method: 'POST',
-      body: JSON.stringify({ deltaEnv, ...(deltaApiKey ? { deltaApiKey } : {}), ...(deltaApiSecret ? { deltaApiSecret } : {}) }),
-    }).catch(() => {});
+let autoRefreshTimer = null;
+function syncAutoRefreshLoop() {
+  clearInterval(autoRefreshTimer);
+  if (state.autoRefresh) {
+    autoRefreshTimer = setInterval(() => { runMarketScan(); }, 10000);
   }
-  showToast('Delta Keys saved! Syncing account...');
-  syncDeltaAccountView();
-};
-document.getElementById('btnTestDelta').onclick = syncDeltaAccountView;
+}
 
-document.getElementById('btnSaveKey').onclick = async () => {
-  const geminiApiKey = document.getElementById('inpGeminiKey').value.trim();
-  const openaiApiKey = document.getElementById('inpOpenaiKey').value.trim();
-  const claudeApiKey = document.getElementById('inpClaudeKey').value.trim();
-  const aiProvider = document.getElementById('inpAiProvider').value;
-  const language = document.getElementById('inpLang').value;
-  state.language = language;
-  state.aiProvider = aiProvider;
-  if (geminiApiKey) setLocalGeminiKey(geminiApiKey);
-  setLocalProviders({ aiProvider, ...(openaiApiKey ? { openaiApiKey } : {}), ...(claudeApiKey ? { claudeApiKey } : {}) });
-  if (isServerOnline()) {
-    const r = await apiJson('/api/settings', {
-      method: 'POST',
-      body: JSON.stringify({
-        aiProvider,
-        language,
-        ...(geminiApiKey ? { geminiApiKey } : {}),
-        ...(openaiApiKey ? { openaiApiKey } : {}),
-        ...(claudeApiKey ? { claudeApiKey } : {}),
-      }),
-    });
-    const anyKey = r.hasGeminiKey || r.hasOpenaiKey || r.hasClaudeKey;
-    els.aiBadge.textContent = anyKey ? `${aiProvider.toUpperCase()} AI` : 'Pixel AI v2';
-  } else {
-    const lp = getLocalProviders();
-    els.aiBadge.textContent = (getLocalGeminiKey() || lp.openaiApiKey || lp.claudeApiKey) ? `${aiProvider.toUpperCase()} AI` : 'Pixel AI v2';
-  }
-  document.getElementById('keyStatusMsg').textContent = 'Multi-AI Settings saved cleanly!';
-  showToast('AI Settings Saved!');
-};
+document.getElementById('btnAutoRefresh')?.addEventListener('click', (e) => {
+  state.autoRefresh = !state.autoRefresh;
+  e.currentTarget.classList.toggle('active', state.autoRefresh);
+  e.currentTarget.textContent = state.autoRefresh ? '⏱ 10s' : '⏱ OFF';
+  syncAutoRefreshLoop();
+  showToast(state.autoRefresh ? 'Auto-Refresh ON (every 10s)' : 'Auto-Refresh OFF');
+});
 
-document.getElementById('btnTestKey').onclick = async () => {
-  const msg = document.getElementById('keyStatusMsg');
-  const prov = document.getElementById('inpAiProvider').value;
-  msg.style.color = '#8a97ad';
-  msg.textContent = `Testing ${prov.toUpperCase()} AI Connection...`;
-  try {
-    const geminiApiKey = document.getElementById('inpGeminiKey').value.trim();
-    const openaiApiKey = document.getElementById('inpOpenaiKey').value.trim();
-    const claudeApiKey = document.getElementById('inpClaudeKey').value.trim();
-    if (geminiApiKey) setLocalGeminiKey(geminiApiKey);
-    setLocalProviders({ aiProvider: prov, ...(openaiApiKey ? { openaiApiKey } : {}), ...(claudeApiKey ? { claudeApiKey } : {}) });
-    const res = await testActiveAiKey(prov, { geminiApiKey, openaiApiKey, claudeApiKey });
-    msg.textContent = `Connected! ${res.model} replied: ${res.reply}`;
-    msg.style.color = '#0ecb81';
-    els.aiBadge.textContent = `${prov === 'auto' ? res.model.split('-')[0].toUpperCase() : prov.toUpperCase()} AI`;
-    els.aiBadge.className = 'pill live';
-  } catch (err) {
-    msg.textContent = err.message;
-    msg.style.color = '#f6465d';
-  }
-};
-
-document.getElementById('btnCopySignalJson').onclick = async () => {
-  if (!state.analysis) return showToast('Run scan first');
-  const payload = JSON.stringify({ symbol: state.symbol, interval: state.interval, signal: state.analysis.signal, ...state.analysis.tradeSetup }, null, 2);
-  await navigator.clipboard?.writeText(payload).catch(() => {});
-  showToast('Setup Webhook JSON copied!');
-};
+document.getElementById('btnSoundAlert')?.addEventListener('click', (e) => {
+  state.soundAlerts = !state.soundAlerts;
+  e.currentTarget.classList.toggle('active', state.soundAlerts);
+  e.currentTarget.textContent = state.soundAlerts ? '🔔' : '🔕';
+  if (state.soundAlerts) playChime(true);
+});
 
 // Navigation Tabs
 document.querySelectorAll('#bottomNav .nav-btn').forEach((btn) => {
@@ -761,7 +776,6 @@ async function init() {
   });
 
   renderMarketControls();
-  // Instant 0ms candlestick render before async live network fetch
   try {
     const bootCandles = generatePracticeCandlesClient(state.symbol, state.interval, 90);
     state.candles = bootCandles;
@@ -781,12 +795,12 @@ async function init() {
     els.aiBadge.className = 'pill live';
   }
   const localDelta = getLocalDeltaCreds();
-  if (localDelta.env) document.getElementById('inpDeltaEnv').value = localDelta.env;
   if (h.hasDeltaKey || (localDelta.apiKey && localDelta.apiSecret)) syncDeltaAccountView().catch(() => {});
   updateCalc();
   appendChatBubble(els.mentorThread, 'ai', 'Namaste! Main TradeNova AI Coach hoon 👋. Poochhein: "Upar jayega ya neeche?", "Abhi Buy karu ya Sell?", ya koi bhi trading sawaal!');
   await renderPaperTab();
   await runMarketScan();
+  syncAutoRefreshLoop();
 }
 
 init();

@@ -441,6 +441,11 @@ function generatePracticeCandles(symbol = 'NIFTY50', interval = '15m', count = 1
     BTCUSDT: 94200,
     ETHUSDT: 3480,
     SOLUSDT: 218,
+    BNBUSDT: 615,
+    XRPUSDT: 0.79,
+    DOGEUSDT: 0.048,
+    ADAUSDT: 0.13,
+    AVAXUSDT: 5.6,
   };
   let price = baseMap[symbol] || 1000;
   const vol = price * 0.0028;

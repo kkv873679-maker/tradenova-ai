@@ -7,7 +7,7 @@ APP_MAIN="$SCRIPT_DIR/app/src/main"
 ANDROID_JAR="${ANDROID_JAR:-$HOME/.android-sdk/android-35/android.jar}"
 KEYSTORE="${KEYSTORE:-$HOME/.android-sdk/tradenova-debug.jks}"
 OUT_DIR="$PROJECT_ROOT/dist"
-OUT_APK="$OUT_DIR/TradeNovaAI-v1.1.10.apk"
+OUT_APK="$OUT_DIR/TradeNovaAI-v1.1.11.apk"
 
 mkdir -p "$APP_MAIN/res/drawable" "$OUT_DIR"
 
@@ -41,7 +41,7 @@ cp -R "$PROJECT_ROOT/public/"* "$ASSETS_STAGE/www/"
 
 aapt2 compile --dir "$APP_MAIN/res" -o "$RES_ZIP"
 aapt2 link -o "$BASE_APK" -I "$ANDROID_JAR" --manifest "$APP_MAIN/AndroidManifest.xml" \
-  --java "$GEN_JAVA" --min-sdk-version 24 --target-sdk-version 35 --version-code 12 --version-name "1.1.10" "$RES_ZIP"
+  --java "$GEN_JAVA" --min-sdk-version 24 --target-sdk-version 35 --version-code 13 --version-name "1.1.11" "$RES_ZIP"
 
 mapfile -t JAVA_FILES < <(find "$APP_MAIN/java" "$GEN_JAVA" -name '*.java')
 javac --release 17 -cp "$ANDROID_JAR" -d "$CLASSES_DIR" "${JAVA_FILES[@]}"

@@ -9,7 +9,7 @@
     body { margin: 0; background: #0b0e14; color: #f0f4fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .hidden { display: none !important; }
   </style>
-  <link rel="stylesheet" href="css/app.css?v=1.1.10" />
+  <link rel="stylesheet" href="css/app.css?v=1.1.11" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -18,7 +18,7 @@
       <div class="brand">
         <div class="logo-box" id="logoSlot"></div>
         <div>
-          <strong>TradeNova</strong><span class="badge-pro">AI v1.1.10</span>
+          <strong>TradeNova</strong><span class="badge-pro">AI v1.1.11</span>
         </div>
       </div>
       <div class="top-right">
@@ -41,7 +41,11 @@
           <div class="sym-row" id="symbolStrip"></div>
           <div class="tf-row">
             <div class="tf-pills" id="tfStrip"></div>
-            <button id="btnRunScan" class="btn-primary sm">⚡ Scan AI</button>
+            <div style="display:flex;gap:4px;align-items:center;">
+              <button id="btnAutoRefresh" class="tf-chip active" title="Auto refresh every 10s" style="font-size:10px;">⏱ 10s</button>
+              <button id="btnSoundAlert" class="tf-chip active" title="Signal &amp; TP Sound Alerts" style="font-size:10px;">🔔</button>
+              <button id="btnRunScan" class="btn-primary sm">⚡ Scan</button>
+            </div>
           </div>
         </div>
 
@@ -211,7 +215,13 @@
               <option value="ETHUSDT">ETHUSD / ETHUSDT</option>
               <option value="SOLUSDT">SOLUSD / SOLUSDT</option>
               <option value="BNBUSDT">BNBUSD / BNBUSDT</option>
+              <option value="XRPUSDT">XRPUSD / XRPUSDT</option>
+              <option value="DOGEUSDT">DOGEUSD / DOGEUSDT</option>
+              <option value="ADAUSDT">ADAUSD / ADAUSDT</option>
+              <option value="AVAXUSDT">AVAXUSD / AVAXUSDT</option>
               <option value="NIFTY50">NIFTY50 (Demo)</option>
+              <option value="BANKNIFTY">BANKNIFTY (Demo)</option>
+              <option value="XAUUSD">XAUUSD (Demo)</option>
             </select>
           </div>
           <div class="quick-qs" id="trQuickSizes" style="margin-bottom:8px;">
@@ -228,14 +238,26 @@
                 <option value="limit_order">Limit Order</option>
               </select>
             </label>
+            <label>Leverage (Demo)
+              <select id="trLeverage">
+                <option value="1" selected>1x Spot</option>
+                <option value="2">2x Margin</option>
+                <option value="5">5x Pro</option>
+                <option value="10">10x High</option>
+                <option value="20">20x Max</option>
+              </select>
+            </label>
             <label>Size (Demo $ / Delta Contracts)
               <input id="trSize" type="number" value="2500" min="1" step="any" />
             </label>
             <label>Entry / Limit Price
               <input id="trEntry" type="number" step="any" placeholder="Auto Live Price" />
             </label>
-            <label>Stop-Loss / Target (1:2)
+            <label>Stop-Loss (Auto-Close)
               <input id="trSl" type="number" step="any" placeholder="Auto SL" />
+            </label>
+            <label>Target TP (Auto-Close)
+              <input id="trTp" type="number" step="any" placeholder="Auto 1:2 TP" />
             </label>
           </div>
           <div class="form-row" style="margin-top:10px;">
@@ -250,87 +272,11 @@
               <button id="btnCancelDeltaOrder" class="btn-outline sm">Cancel</button>
             </div>
           </div>
-          <div id="deltaLiveBox" class="muted-txt" style="margin-top:8px;">Delta Live Balance: Connect tab mein key add karein ya "Sync Balance" dabaein.</div>
+          <div id="deltaLiveBox" class="muted-txt" style="margin-top:8px;">Auto SL/TP Monitor Active • Demo $1M ya saved Delta API ready.</div>
         </div>
 
         <div id="paperStatsRow" class="metrics-grid"></div>
         <div id="paperTradesList" class="trades-list"></div>
-      </section>
-
-      <!-- TAB 5: CONNECT DELTA EXCHANGE & MULTI-AI HUB -->
-      <section id="tabSettings" class="tab-pane hidden">
-        <div class="card">
-          <div class="card-head">
-            <strong>⚡ Delta Exchange API Connector</strong>
-            <small>India • Global • Testnet</small>
-          </div>
-          <p class="muted-txt">
-            Apni Delta Exchange API Key aur Secret daalein — yeh <b>bina kisi alag server ke</b> seedha aapke APK aur browser se direct connect hoti hai. Security ke liye <b>Withdraw OFF</b> rakhein.
-          </p>
-          <select id="inpDeltaEnv" style="margin-bottom:8px;">
-            <option value="india">Delta Exchange India (api.india.delta.exchange)</option>
-            <option value="testnet">Delta Testnet (Demo API Trading)</option>
-            <option value="global">Delta Exchange Global (api.delta.exchange)</option>
-          </select>
-          <input id="inpDeltaKey" type="text" class="txt-input" placeholder="Paste Delta API Key" style="margin-bottom:6px;" />
-          <input id="inpDeltaSecret" type="password" class="txt-input" placeholder="Paste Delta API Secret" />
-          <div class="form-row" style="margin-top:8px;">
-            <button id="btnSaveDelta" class="btn-primary" style="flex:1;">Save &amp; Sync Delta</button>
-            <button id="btnTestDelta" class="btn-outline">Sync Balance</button>
-          </div>
-          <div id="deltaStatusMsg" class="muted-txt" style="margin-top:6px;"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <strong>Multi-AI Engine Hub (All-in-One)</strong>
-            <small>Gemini • ChatGPT • Claude • Pixel AI</small>
-          </div>
-          <p class="muted-txt">
-            Yahan apna preferred AI engine chunein. Bina key ke <b>Pixel-Candle AI v2</b> + <b>TradingView Chart</b> free chalta hai.
-          </p>
-          <select id="inpAiProvider" style="margin-bottom:8px;">
-            <option value="auto">Auto Best Key -> Pixel AI Fallback</option>
-            <option value="gemini">Google Gemini (3.8 Flash Vision)</option>
-            <option value="openai">OpenAI ChatGPT (GPT-4o-mini Vision)</option>
-            <option value="claude">Anthropic Claude (Sonnet Vision)</option>
-            <option value="offline">Pixel-Candle AI v2 (100% Free Keyless)</option>
-          </select>
-          <input id="inpGeminiKey" type="password" class="txt-input" placeholder="Google Gemini Key (AIza...)" style="margin-bottom:6px;" />
-          <input id="inpOpenaiKey" type="password" class="txt-input" placeholder="OpenAI ChatGPT Key (sk-... Optional)" style="margin-bottom:6px;" />
-          <input id="inpClaudeKey" type="password" class="txt-input" placeholder="Anthropic Claude Key (sk-ant-... Optional)" />
-          <div class="form-row" style="margin-top:8px;">
-            <select id="inpLang">
-              <option value="Hinglish">Hinglish (Hindi + English)</option>
-              <option value="English">English</option>
-            </select>
-            <button id="btnSaveKey" class="btn-primary">Save AI</button>
-            <button id="btnTestKey" class="btn-outline">Test AI</button>
-          </div>
-          <div id="keyStatusMsg" class="muted-txt" style="margin-top:6px;"></div>
-          <a class="broker-btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="display:block;margin-top:10px;border-color:#2962ff;color:#6ea8fe;">🔑 Get Free Gemini API Key (Google AI Studio)</a>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <strong>Direct Broker &amp; Chart Connectors</strong>
-            <small>1-Tap Open + Signal Export</small>
-          </div>
-          <div class="broker-grid">
-            <a class="broker-btn" href="https://www.delta.exchange/" target="_blank" rel="noopener">Delta Exchange</a>
-            <a class="broker-btn" href="https://www.tradingview.com/chart/" target="_blank" rel="noopener">TradingView Chart</a>
-            <a class="broker-btn" href="https://www.binance.com/en/trade/BTC_USDT" target="_blank" rel="noopener">Binance Spot</a>
-            <a class="broker-btn" href="https://kite.zerodha.com/" target="_blank" rel="noopener">Zerodha Kite</a>
-          </div>
-          <button id="btnCopySignalJson" class="btn-outline" style="width:100%;margin-top:10px;">📋 Copy Active Setup as Webhook JSON</button>
-        </div>
-
-        <div class="card">
-          <small style="color:#f0b90b;font-weight:700;">⚠️ Honest Risk Notice</small>
-          <p class="muted-txt" style="margin:6px 0 0;">
-            Koi bhi AI 100% guaranteed profit nahi de sakta. Pehle <b>$1M Demo Account</b> par practice karein aur live Delta orders mein hamesha Stop-Loss use karein.
-          </p>
-        </div>
       </section>
     </main>
 
@@ -340,12 +286,11 @@
       <button class="nav-btn" data-tab="tabVision"><span class="ico-slot" data-icon="vision"></span><b>Chart AI</b></button>
       <button class="nav-btn" data-tab="tabMentor"><span class="ico-slot" data-icon="mentor"></span><b>AI Coach</b></button>
       <button class="nav-btn" data-tab="tabPaper"><span class="ico-slot" data-icon="wallet"></span><b>Trade $1M</b></button>
-      <button class="nav-btn" data-tab="tabSettings"><span class="ico-slot" data-icon="settings"></span><b>Connect</b></button>
     </nav>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="js/app.js?v=1.1.10"></script>
+  <script type="module" src="js/app.js?v=1.1.11"></script>
 </body>
 </html>

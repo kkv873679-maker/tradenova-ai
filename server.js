@@ -105,7 +105,11 @@ function runPythonVision(args, creds = '') {
 async function fetchLiveKlines(symbol = 'BTCUSDT', interval = '15m', limit = 120) {
   const sym = String(symbol || 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const intv = ['1m', '5m', '15m', '1h', '4h', '1d'].includes(interval) ? interval : '15m';
-  const deltaPairs = new Set(['BTCUSD', 'BTCUSDT', 'ETHUSD', 'ETHUSDT', 'SOLUSD', 'SOLUSDT', 'BNBUSD', 'BNBUSDT', 'XRPUSD', 'XRPUSDT']);
+  const deltaPairs = new Set([
+    'BTCUSD', 'BTCUSDT', 'ETHUSD', 'ETHUSDT', 'SOLUSD', 'SOLUSDT',
+    'BNBUSD', 'BNBUSDT', 'XRPUSD', 'XRPUSDT', 'DOGEUSD', 'DOGEUSDT',
+    'ADAUSD', 'ADAUSDT', 'AVAXUSD', 'AVAXUSDT',
+  ]);
 
   if (deltaPairs.has(sym)) {
     try {
@@ -186,7 +190,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.10',
+      version: '1.1.11',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),
