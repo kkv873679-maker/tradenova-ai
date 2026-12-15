@@ -32,9 +32,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.12');
+  assert.equal(data.version, '1.1.13');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.12`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.13`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -65,6 +65,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   assert.equal(bestJson.ok, true);
   assert.ok(Array.isArray(bestJson.picks) && bestJson.picks.length >= 1);
   assert.ok(bestJson.best && bestJson.best.symbol);
+  if (bestJson.picks.some((p) => p.direction !== 'NEUTRAL')) {
+    assert.notEqual(bestJson.best.direction, 'NEUTRAL');
+  }
 
   // Delta Exchange signature parity across Node Crypto and WebCrypto SubtleCrypto
   assert.equal(normalizeDeltaSymbol('BTCUSDT'), 'BTCUSD');

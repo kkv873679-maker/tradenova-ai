@@ -33,7 +33,7 @@ async function deltaRequest(env, method, apiPath, { query = '', body = null, api
   const pathWithQuery = `${apiPath}${q}`;
   const headers = {
     Accept: 'application/json',
-    'User-Agent': 'TradeNova-AI/1.1.12',
+    'User-Agent': 'TradeNova-AI/1.1.13',
   };
 
   if (bodyStr) headers['Content-Type'] = 'application/json';
