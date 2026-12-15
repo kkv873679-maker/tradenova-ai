@@ -192,7 +192,8 @@ export async function scanBestPerfectTrades(interval = '15m') {
     const d = r.value;
     const a = d.analysis;
     const btRate = a.backtest?.winRate ?? 50;
-    const perfectScore = Number((a.confidence + (a.criteriaPassed || 0) * 2.5 + (btRate - 50) * 0.2).toFixed(1));
+    const dirConv = Math.max(a.upChance || 50, a.downChance || 50);
+    const perfectScore = Number(((a.direction !== 'NEUTRAL' ? 40 : 0) + dirConv + (a.criteriaPassed || 0) * 3 + (btRate - 50) * 0.2).toFixed(1));
     picks.push({
       symbol: d.symbol,
       interval: d.interval,
