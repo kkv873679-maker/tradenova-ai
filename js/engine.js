@@ -164,6 +164,49 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
     tp1 = price + r * 1.5; tp2 = price + r * 2.5;
   }
 
+  const targetDir = directionBias === 'UP' ? 'bull' : 'bear';
+  const riskPct = Number(((Math.abs(price - sl) / Math.max(1e-9, price)) * 100).toFixed(2));
+  const reward1Pct = Number(((Math.abs(tp1 - price) / Math.max(1e-9, price)) * 100).toFixed(2));
+  const reward2Pct = Number(((Math.abs(tp2 - price) / Math.max(1e-9, price)) * 100).toFixed(2));
+  const rrNum = riskPct > 0 ? Number((reward2Pct / riskPct).toFixed(2)) : 2.5;
+
+  let btWins = 0, btTotal = 0;
+  for (let i = 28; i < candles.length - 10; i += 4) {
+    const matchDir = targetDir === 'bull' ? (ema9[i] > ema21[i] && rsi[i] < 72) : (ema9[i] < ema21[i] && rsi[i] > 28);
+    if (!matchDir) continue;
+    btTotal += 1;
+    const eP = candles[i].c, sAtr = Math.max(eP * 0.004, atr);
+    const tSl = targetDir === 'bull' ? eP - sAtr * 1.5 : eP + sAtr * 1.5;
+    const tTp = targetDir === 'bull' ? eP + sAtr * 2.0 : eP - sAtr * 2.0;
+    for (let j = i + 1; j <= i + 10; j++) {
+      if (targetDir === 'bull') { if (candles[j].l <= tSl) break; if (candles[j].h >= tTp) { btWins += 1; break; } }
+      else { if (candles[j].h >= tSl) break; if (candles[j].l <= tTp) { btWins += 1; break; } }
+    }
+  }
+  const btWinRate = btTotal > 0 ? Math.round((btWins / btTotal) * 100) : 50;
+
+  const criteriaBreakdown = [
+    { name: 'EMA 9/21 Trend', passed: targetDir === 'bull' ? e9 >= e21 : e9 <= e21 },
+    { name: 'EMA 50 Bias', passed: targetDir === 'bull' ? price >= e50 : price <= e50 },
+    { name: 'RSI Momentum', passed: targetDir === 'bull' ? (rsiNow >= 45 && rsiNow <= 70) || rsiNow < 32 : (rsiNow <= 55 && rsiNow >= 30) || rsiNow > 70 },
+    { name: 'MACD Histogram', passed: targetDir === 'bull' ? histNow >= histPrev : histNow <= histPrev },
+    { name: 'SMC BOS/CHoCH', passed: lastEvent ? lastEvent.dir === targetDir : false },
+    { name: 'OB / FVG Zone', passed: orderBlocks.some((o) => o.dir === targetDir) || fvgs.some((f) => f.dir === targetDir) },
+    { name: 'Volume / Candle', passed: volRatio >= 0.85 || patterns.some((p) => p.bias === targetDir) },
+    { name: 'R:R >= 1:2.0', passed: rrNum >= 2.0 },
+  ];
+  const criteriaPassed = criteriaBreakdown.filter((c) => c.passed).length;
+
+  const futureProjection = [];
+  const slopeStep = ((upChance - 50) / 50) * atr * 0.45 + (e9 - (ema9[ema9.length - 4] || e9)) * 0.15;
+  let projP = price;
+  for (let k = 1; k <= 5; k++) {
+    const o = projP;
+    const c = Math.max(sl * 0.995, Math.min(tp2 * 1.005, o + slopeStep + Math.sin(k * 1.4) * atr * 0.18));
+    futureProjection.push({ step: k, o: fmtPrice(o), h: fmtPrice(Math.max(o, c) + atr * 0.28), l: fmtPrice(Math.min(o, c) - atr * 0.28), c: fmtPrice(c) });
+    projP = c;
+  }
+
   return {
     symbol, interval, price: fmtPrice(price), signal, setupGrade,
     directCall, directionBias, upChance, downChance,
@@ -172,8 +215,14 @@ export function analyzeCandlesClient(candles, symbol = 'BTCUSDT', interval = '15
     metrics: { ema9: fmtPrice(e9), ema21: fmtPrice(e21), ema50: fmtPrice(e50), volRatio, rsi14: Number(rsiNow.toFixed(1)), macdHist: Number(histNow.toFixed(4)), atr14: fmtPrice(atr), support: fmtPrice(nearestSup), resistance: fmtPrice(nearestRes) },
     patterns,
     smc,
+    criteriaBreakdown,
+    criteriaPassed,
+    criteriaTotal: criteriaBreakdown.length,
+    measuredSetup: { riskPct, reward1Pct, reward2Pct, rrRatio: rrNum },
+    backtest: { wins: btWins, total: btTotal, winRate: btWinRate },
+    futureProjection,
     series: { ema9, ema21, ema50 },
-    tradeSetup: { entry: fmtPrice(price), stopLoss: fmtPrice(sl), takeProfit1: fmtPrice(tp1), takeProfit2: fmtPrice(tp2), riskReward: '1 : 2.5' },
+    tradeSetup: { entry: fmtPrice(price), stopLoss: fmtPrice(sl), takeProfit1: fmtPrice(tp1), takeProfit2: fmtPrice(tp2), riskReward: `1 : ${rrNum}` },
     reasonsHi,
     beginnerAdvice: signal === 'WAIT (NO TRADE)' ? 'Market sideways hai. Confirmation candle ka wait karein, zabardasti trade na lein.' : `Stop-Loss (${fmtPrice(sl)}) zaroor lagayein aur total capital ka sirf 1%-2% risk lein.`,
   };

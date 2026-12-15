@@ -10,6 +10,7 @@ import {
   getLocalDeltaCreds,
   getLocalGeminiKey,
   journalAction,
+  scanBestPerfectTrades,
 } from './browserAi.js';
 import { svgIcon } from './icons.js';
 
@@ -245,18 +246,30 @@ function buildDirectCallHtml(data) {
 function renderSignalVerdict(a) {
   const cls = a.direction === 'LONG' ? 'buy' : a.direction === 'SHORT' ? 'sell' : 'wait';
   const reasonsHtml = (a.reasonsHi || []).map((r) => `<li>${r}</li>`).join('');
+  const criteriaHtml = (a.criteriaBreakdown || []).map((c) => `
+    <span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;padding:3px 7px;border-radius:99px;border:1px solid ${c.passed ? 'rgba(14,203,129,0.5)' : 'rgba(255,255,255,0.12)'};background:${c.passed ? 'rgba(14,203,129,0.13)' : 'rgba(255,255,255,0.04)'};color:${c.passed ? '#0ecb81' : '#8a97ad'};">${c.passed ? '✓' : '•'} ${c.name}</span>
+  `).join('');
+  const ms = a.measuredSetup || {};
+  const bt = a.backtest || { wins: 0, total: 0, winRate: 50 };
+  const futLast = a.futureProjection?.length ? a.futureProjection[a.futureProjection.length - 1].c : null;
   els.scanCard.innerHTML = `
     ${buildDirectCallHtml(a)}
     <div class="signal-header">
       <span class="verdict-pill ${cls}">${a.signal}</span>
-      <span class="conf-badge">Confluence <b>${a.confidence}%</b></span>
+      <span class="conf-badge">Criteria <b>${a.criteriaPassed ?? 0}/${a.criteriaTotal ?? 8}</b> • Conf <b>${a.confidence}%</b></span>
     </div>
     <div class="levels-grid">
       <div class="lvl-box"><small>Entry Price</small><strong>${a.tradeSetup.entry}</strong></div>
-      <div class="lvl-box sl"><small>Stop-Loss (SL)</small><strong>${a.tradeSetup.stopLoss}</strong></div>
-      <div class="lvl-box tp"><small>Target 1 (1:1.5)</small><strong>${a.tradeSetup.takeProfit1}</strong></div>
-      <div class="lvl-box tp"><small>Target 2 (1:2.5)</small><strong>${a.tradeSetup.takeProfit2}</strong></div>
+      <div class="lvl-box sl"><small>Stop-Loss (-${ms.riskPct ?? '--'}%)</small><strong>${a.tradeSetup.stopLoss}</strong></div>
+      <div class="lvl-box tp"><small>Target 1 (+${ms.reward1Pct ?? '--'}%)</small><strong>${a.tradeSetup.takeProfit1}</strong></div>
+      <div class="lvl-box tp"><small>Target 2 (+${ms.reward2Pct ?? '--'}%)</small><strong>${a.tradeSetup.takeProfit2}</strong></div>
     </div>
+    <div style="margin:8px 0;padding:8px;border-radius:10px;background:rgba(0,229,255,0.08);border:1px solid rgba(0,229,255,0.28);font-size:11px;">
+      <strong>📏 Trade Measure &amp; Future Path:</strong> Risk <b>-${ms.riskPct ?? '--'}%</b> vs Reward <b>+${ms.reward2Pct ?? '--'}%</b> (R:R <b>${a.tradeSetup.riskReward}</b>)
+      ${futLast ? ` • 🔮 +5 Candle Est: <b>${futLast}</b>` : ''}
+      <div style="color:#8a97ad;margin-top:3px;">📊 Past Candles Test: ${bt.total > 0 ? `${bt.wins}/${bt.total} setups hit target (${bt.winRate}%)` : 'Sampling trend...'} • <em>Est. only, no 100% guarantee</em></div>
+    </div>
+    ${criteriaHtml ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">${criteriaHtml}</div>` : ''}
     <ul class="reasons-list">${reasonsHtml}</ul>
     <div class="advice-banner">${a.beginnerAdvice}</div>
     <div class="form-row" style="margin-top:10px;">
@@ -767,6 +780,63 @@ document.querySelectorAll('#bottomNav .nav-btn').forEach((btn) => {
 });
 
 document.getElementById('btnRunScan').onclick = runMarketScan;
+
+document.getElementById('btnFindBest')?.addEventListener('click', async () => {
+  const box = document.getElementById('bestPicksBox');
+  const btn = document.getElementById('btnFindBest');
+  if (!box || !btn) return;
+  btn.disabled = true;
+  btn.textContent = 'Scanning 8 pairs + measuring criteria...';
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="muted-txt">Sabhi pairs (BTC, ETH, SOL, BNB, XRP, DOGE, ADA, AVAX) par criteria, R:R aur past candles check ho rahe hain...</div>';
+  try {
+    const res = await scanBestPerfectTrades(state.interval);
+    const picks = res.picks || [];
+    if (!picks.length) {
+      box.innerHTML = '<div class="muted-txt">No live setups found right now.</div>';
+      return;
+    }
+    box.innerHTML = `
+      <div class="card-head">
+        <strong>🏆 Top Ranked Setups (${state.interval})</strong>
+        <small>${res.scannedCount || picks.length} Pairs Measured</small>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        ${picks.map((p, idx) => {
+          const isUp = p.direction !== 'SHORT';
+          const col = isUp ? '#0ecb81' : '#f6465d';
+          return `
+            <button type="button" class="trade-row pick-load-btn" data-sym="${p.symbol}" style="text-align:left;cursor:pointer;border:1px solid rgba(255,255,255,0.08);border-left:3px solid ${col};">
+              <div style="flex:1;">
+                <strong>#${idx + 1} ${p.symbol} • <span style="color:${col};">${p.directCall}</span></strong>
+                <div class="muted-txt">Criteria: <b>${p.criteriaPassed}/${p.criteriaTotal}</b> • Conf: <b>${p.confidence}%</b> • R:R <b>${p.tradeSetup?.riskReward || '1:2.5'}</b> • Backtest: <b>${p.backtest?.winRate ?? 50}%</b></div>
+                <div class="muted-txt">Entry ${p.price} | SL ${p.tradeSetup?.stopLoss} (-${p.measuredSetup?.riskPct ?? '--'}%) | TP1 ${p.tradeSetup?.takeProfit1} (+${p.measuredSetup?.reward1Pct ?? '--'}%)</div>
+              </div>
+              <span class="verdict-pill ${isUp ? 'buy' : 'sell'}">${idx === 0 ? 'BEST' : 'LOAD'}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+    box.querySelectorAll('.pick-load-btn').forEach((b) => {
+      b.onclick = () => {
+        state.symbol = b.dataset.sym;
+        runMarketScan();
+      };
+    });
+    if (picks[0]) {
+      state.symbol = picks[0].symbol;
+      await runMarketScan();
+      playChime(true);
+      showToast(`🏆 Best Setup: ${picks[0].symbol} (${picks[0].criteriaPassed}/${picks[0].criteriaTotal} Criteria • ${picks[0].confidence}%)`);
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="muted-txt" style="color:#f6465d;">Scan error: ${err.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🏆 Auto-Find Perfect Trade (Scan All 8 Pairs + Future Path)';
+  }
+});
 
 async function init() {
   document.getElementById('logoSlot').innerHTML = svgIcon('logo', 18);
