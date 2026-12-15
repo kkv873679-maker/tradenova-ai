@@ -5,12 +5,18 @@ export function renderCandlestickChart(canvas, candles, analysis, openTrades = [
   ctx.fillStyle = '#080b10';
   ctx.fillRect(0, 0, w, h);
 
-  const visible = candles.slice(-64);
+  const visible = candles.slice(-58);
   if (!visible.length) return;
   const offset = candles.length - visible.length;
+  const future = Array.isArray(analysis?.futureProjection) ? analysis.futureProjection.slice(0, 5) : [];
+  const totalSlots = visible.length + (future.length ? future.length + 1 : 0);
 
   let lo = Math.min(...visible.map((c) => c.l));
   let hi = Math.max(...visible.map((c) => c.h));
+  future.forEach((fc) => {
+    lo = Math.min(lo, Number(fc.l));
+    hi = Math.max(hi, Number(fc.h));
+  });
   if (analysis?.tradeSetup && analysis.direction !== 'NEUTRAL') {
     lo = Math.min(lo, analysis.tradeSetup.stopLoss, analysis.tradeSetup.takeProfit1);
     hi = Math.max(hi, analysis.tradeSetup.stopLoss, analysis.tradeSetup.takeProfit1);
@@ -40,38 +46,49 @@ export function renderCandlestickChart(canvas, candles, analysis, openTrades = [
     ctx.moveTo(0, y);
     ctx.lineTo(plotW, y);
     ctx.stroke();
-    ctx.fillText(p >= 100 ? p.toFixed(1) : p.toFixed(4), plotW + 6, y + 4);
+    ctx.fillText(p >= 100 ? p.toFixed(1) : p >= 1 ? p.toFixed(3) : p.toFixed(5), plotW + 6, y + 4);
   }
+
+  const step = plotW / Math.max(1, totalSlots);
+  const nowX = visible.length * step;
 
   // Smart Money Order Blocks (OB) & Untouched FVG Zones from Market Lab engine
   if (analysis?.smc) {
     (analysis.smc.orderBlocks || []).slice(-2).forEach((ob) => {
       const yTop = toY(ob.hi), yBot = toY(ob.lo);
       ctx.fillStyle = ob.dir === 'bull' ? 'rgba(14, 203, 129, 0.16)' : 'rgba(246, 70, 93, 0.16)';
-      ctx.fillRect(plotW * 0.25, Math.min(yTop, yBot), plotW * 0.75, Math.max(5, Math.abs(yBot - yTop)));
+      ctx.fillRect(nowX * 0.25, Math.min(yTop, yBot), nowX * 0.75, Math.max(5, Math.abs(yBot - yTop)));
       ctx.fillStyle = ob.dir === 'bull' ? '#0ecb81' : '#f6465d';
       ctx.font = 'bold 9px sans-serif';
-      ctx.fillText(ob.dir === 'bull' ? 'OB+ DEMAND' : 'OB- SUPPLY', plotW * 0.26, Math.min(yTop, yBot) + 9);
+      ctx.fillText(ob.dir === 'bull' ? 'OB+ DEMAND' : 'OB- SUPPLY', nowX * 0.26, Math.min(yTop, yBot) + 9);
     });
     (analysis.smc.fvgs || []).slice(-1).forEach((fvg) => {
       const yTop = toY(fvg.high), yBot = toY(fvg.low);
       ctx.fillStyle = 'rgba(0, 229, 255, 0.12)';
-      ctx.fillRect(plotW * 0.45, Math.min(yTop, yBot), plotW * 0.55, Math.max(4, Math.abs(yBot - yTop)));
+      ctx.fillRect(nowX * 0.45, Math.min(yTop, yBot), nowX * 0.55, Math.max(4, Math.abs(yBot - yTop)));
       ctx.fillStyle = '#00e5ff';
       ctx.font = 'bold 9px sans-serif';
-      ctx.fillText('FVG', plotW * 0.46, Math.min(yTop, yBot) + 9);
+      ctx.fillText('FVG', nowX * 0.46, Math.min(yTop, yBot) + 9);
     });
   }
 
-  // Trade Setup TP/SL Shaded Position Zone
-  if (analysis?.tradeSetup && analysis.direction !== 'NEUTRAL') {
+  // TradingView-Style Measured Position Zone + Future Est. Shading
+  if (analysis?.tradeSetup && future.length) {
+    const boxX = nowX;
+    const boxW = Math.max(24, plotW - nowX);
     const yE = toY(analysis.tradeSetup.entry);
     const ySL = toY(analysis.tradeSetup.stopLoss);
     const yTP = toY(analysis.tradeSetup.takeProfit1);
-    ctx.fillStyle = 'rgba(14, 203, 129, 0.10)';
-    ctx.fillRect(plotW * 0.65, Math.min(yE, yTP), plotW * 0.35, Math.abs(yTP - yE));
-    ctx.fillStyle = 'rgba(246, 70, 93, 0.10)';
-    ctx.fillRect(plotW * 0.65, Math.min(yE, ySL), plotW * 0.35, Math.abs(ySL - yE));
+    const ms = analysis.measuredSetup || {};
+    ctx.fillStyle = 'rgba(14, 203, 129, 0.16)';
+    ctx.fillRect(boxX, Math.min(yE, yTP), boxW, Math.abs(yTP - yE));
+    ctx.fillStyle = 'rgba(246, 70, 93, 0.16)';
+    ctx.fillRect(boxX, Math.min(yE, ySL), boxW, Math.abs(ySL - yE));
+    ctx.fillStyle = '#0ecb81';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText(`TP1 +${ms.reward1Pct ?? ''}%`, boxX + 4, Math.min(yE, yTP) + 10);
+    ctx.fillStyle = '#f6465d';
+    ctx.fillText(`SL -${ms.riskPct ?? ''}%`, boxX + 4, Math.max(yE, ySL) - 3);
   }
 
   // Support & Resistance Lines
@@ -80,8 +97,7 @@ export function renderCandlestickChart(canvas, candles, analysis, openTrades = [
     drawHLine(ctx, plotW, toY(analysis.metrics.resistance), '#f6465d', 'RES');
   }
 
-  // Candlesticks
-  const step = plotW / visible.length;
+  // Live Candlesticks
   const bw = Math.max(3, step * 0.62);
   visible.forEach((c, idx) => {
     const cx = idx * step + step * 0.5;
@@ -101,6 +117,45 @@ export function renderCandlestickChart(canvas, candles, analysis, openTrades = [
     ctx.fillRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
   });
 
+  // NOW Divider & Future Projected Ghost Candles
+  if (future.length) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(240, 185, 11, 0.45)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(nowX, 14);
+    ctx.lineTo(nowX, plotH);
+    ctx.stroke();
+    ctx.fillStyle = '#f0b90b';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText('FUTURE EST.', nowX + 4, 12);
+
+    ctx.setLineDash([2, 2]);
+    const pathPts = [{ x: (visible.length - 0.5) * step, y: toY(visible[visible.length - 1].c) }];
+    future.forEach((fc, idx) => {
+      const fIdx = visible.length + 0.5 + idx;
+      const cx = fIdx * step + step * 0.5;
+      const bull = fc.c >= fc.o;
+      ctx.strokeStyle = bull ? 'rgba(14, 203, 129, 0.85)' : 'rgba(246, 70, 93, 0.85)';
+      ctx.fillStyle = bull ? 'rgba(14, 203, 129, 0.35)' : 'rgba(246, 70, 93, 0.35)';
+      ctx.beginPath();
+      ctx.moveTo(cx, toY(fc.h));
+      ctx.lineTo(cx, toY(fc.l));
+      ctx.stroke();
+      const yO = toY(fc.o), yC = toY(fc.c);
+      ctx.fillRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
+      ctx.strokeRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
+      pathPts.push({ x: cx, y: yC });
+    });
+    ctx.strokeStyle = '#00e5ff';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    pathPts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // EMA 9 & 21 Curves + Auto Trendlines + Open Trade Markers
   if (analysis?.series?.ema9) {
     drawCurve(ctx, analysis.series.ema9.slice(offset), step, toY, '#00e5ff');
@@ -118,7 +173,7 @@ export function renderCandlestickChart(canvas, candles, analysis, openTrades = [
     ctx.fillRect(plotW + 2, ly - 8, rightAxisW - 4, 16);
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 10px monospace';
-    ctx.fillText(lastC.c >= 100 ? lastC.c.toFixed(1) : lastC.c.toFixed(3), plotW + 5, ly + 4);
+    ctx.fillText(lastC.c >= 100 ? lastC.c.toFixed(1) : lastC.c >= 1 ? lastC.c.toFixed(3) : lastC.c.toFixed(5), plotW + 5, ly + 4);
   }
 }
 

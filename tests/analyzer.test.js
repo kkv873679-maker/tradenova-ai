@@ -32,9 +32,9 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.app, 'TradeNova AI');
-  assert.equal(data.version, '1.1.11');
+  assert.equal(data.version, '1.1.12');
 
-  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.11`);
+  const cssRes = await fetch(`${baseUrl}/css/app.css?v=1.1.12`);
   assert.equal(cssRes.status, 200);
   assert.ok(cssRes.headers.get('cache-control').includes('no-store'));
 
@@ -50,6 +50,21 @@ test('health, CSS no-store header, and confluence indicator math work cleanly', 
   new Function('module', 'exports', engSrc)(engMod, engMod.exports);
   const clRes = engMod.exports.analyzeCandlesClient(engMod.exports.generatePracticeCandlesClient('BTCUSDT', '15m', 90), 'BTCUSDT', '15m');
   assert.ok(clRes.price > 0 && ['BULLISH', 'BEARISH', 'NEUTRAL'].includes(clRes.smc.bias));
+  assert.equal(clRes.criteriaBreakdown.length, 8);
+  assert.equal(clRes.futureProjection.length, 5);
+  assert.ok(clRes.measuredSetup.rrRatio > 0);
+  const scanOut = analyzeCandlesConfluence(generatePracticeCandles('BTCUSDT', '15m', 120), 'BTCUSDT', '15m');
+  assert.equal(scanOut.criteriaBreakdown.length, 8);
+  assert.equal(scanOut.futureProjection.length, 5);
+  assert.ok(typeof scanOut.backtest.winRate === 'number');
+
+  // Best Trade multi-pair ranker endpoint
+  const bestRes = await fetch(`${baseUrl}/api/market/best?interval=15m`);
+  const bestJson = await bestRes.json();
+  assert.equal(bestRes.status, 200);
+  assert.equal(bestJson.ok, true);
+  assert.ok(Array.isArray(bestJson.picks) && bestJson.picks.length >= 1);
+  assert.ok(bestJson.best && bestJson.best.symbol);
 
   // Delta Exchange signature parity across Node Crypto and WebCrypto SubtleCrypto
   assert.equal(normalizeDeltaSymbol('BTCUSDT'), 'BTCUSD');

@@ -190,7 +190,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       ok: true,
       app: 'TradeNova AI',
-      version: '1.1.11',
+      version: '1.1.12',
       hasGeminiKey: Boolean(s.geminiApiKey),
       hasOpenaiKey: Boolean(s.openaiApiKey),
       hasClaudeKey: Boolean(s.claudeApiKey),
@@ -273,6 +273,53 @@ async function handleApi(req, res, pathname, urlObj) {
       return sendJson(res, 200, { ok: true, ...data, analysis });
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message || 'Could not load market klines' });
+    }
+  }
+
+  if (pathname === '/api/market/best' && req.method === 'GET') {
+    try {
+      const interval = urlObj.searchParams.get('interval') || '15m';
+      const scanSyms = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT'];
+      const settled = await Promise.allSettled(scanSyms.map((s) => fetchLiveKlines(s, interval, 120)));
+      const picks = [];
+      settled.forEach((resItem) => {
+        if (resItem.status !== 'fulfilled') return;
+        const d = resItem.value;
+        const a = analyzeCandlesConfluence(d.candles, d.symbol, d.interval);
+        const btRate = a.backtest?.winRate ?? 50;
+        const perfectScore = Number((a.confidence + (a.criteriaPassed || 0) * 2.5 + (btRate - 50) * 0.2).toFixed(1));
+        picks.push({
+          symbol: d.symbol,
+          interval: d.interval,
+          source: d.source,
+          price: a.price,
+          signal: a.signal,
+          directCall: a.directCall,
+          direction: a.direction,
+          confidence: a.confidence,
+          upChance: a.upChance,
+          downChance: a.downChance,
+          criteriaPassed: a.criteriaPassed,
+          criteriaTotal: a.criteriaTotal,
+          measuredSetup: a.measuredSetup,
+          backtest: a.backtest,
+          tradeSetup: a.tradeSetup,
+          perfectScore,
+          candles: d.candles,
+          analysis: a,
+        });
+      });
+      picks.sort((a, b) => b.perfectScore - a.perfectScore);
+      const top = picks.slice(0, 4).map(({ candles, analysis, ...summary }) => summary);
+      return sendJson(res, 200, {
+        ok: true,
+        interval,
+        scannedCount: picks.length,
+        best: picks[0] || null,
+        picks: top,
+      });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || 'Multi-pair scan failed' });
     }
   }
 

@@ -385,6 +385,63 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
     tp2 = price + risk * 2.5;
   }
 
+  const targetDir = directionBias === 'UP' ? 'bull' : 'bear';
+  const riskPct = Number(((Math.abs(price - sl) / Math.max(1e-9, price)) * 100).toFixed(2));
+  const reward1Pct = Number(((Math.abs(tp1 - price) / Math.max(1e-9, price)) * 100).toFixed(2));
+  const reward2Pct = Number(((Math.abs(tp2 - price) / Math.max(1e-9, price)) * 100).toFixed(2));
+  const rrNum = riskPct > 0 ? Number((reward2Pct / riskPct).toFixed(2)) : 2.5;
+
+  // Simulated Historical Criteria Backtest on loaded candles (honest past-candle hit check)
+  let btWins = 0, btTotal = 0;
+  for (let i = 28; i < candles.length - 10; i += 4) {
+    const bullBias = ema9[i] > ema21[i] && rsi[i] < 72;
+    const bearBias = ema9[i] < ema21[i] && rsi[i] > 28;
+    const matchDir = targetDir === 'bull' ? bullBias : bearBias;
+    if (!matchDir) continue;
+    btTotal += 1;
+    const eP = candles[i].c;
+    const stepAtr = Math.max(eP * 0.004, atr);
+    const tSl = targetDir === 'bull' ? eP - stepAtr * 1.5 : eP + stepAtr * 1.5;
+    const tTp = targetDir === 'bull' ? eP + stepAtr * 2.0 : eP - stepAtr * 2.0;
+    for (let j = i + 1; j <= i + 10; j++) {
+      if (targetDir === 'bull') {
+        if (candles[j].l <= tSl) break;
+        if (candles[j].h >= tTp) { btWins += 1; break; }
+      } else {
+        if (candles[j].h >= tSl) break;
+        if (candles[j].l <= tTp) { btWins += 1; break; }
+      }
+    }
+  }
+  const btWinRate = btTotal > 0 ? Math.round((btWins / btTotal) * 100) : 50;
+
+  const criteriaBreakdown = [
+    { name: 'EMA 9/21 Trend', passed: targetDir === 'bull' ? e9 >= e21 : e9 <= e21 },
+    { name: 'EMA 50 / VWAP', passed: targetDir === 'bull' ? (price >= e50 || price >= vwap) : (price <= e50 || price <= vwap) },
+    { name: 'RSI Momentum', passed: targetDir === 'bull' ? (rsiNow >= 45 && rsiNow <= 70) || rsiNow < 32 : (rsiNow <= 55 && rsiNow >= 30) || rsiNow > 70 },
+    { name: 'MACD Histogram', passed: targetDir === 'bull' ? histNow >= histPrev : histNow <= histPrev },
+    { name: 'SMC BOS/CHoCH', passed: smc.lastEvent ? smc.lastEvent.dir === targetDir : false },
+    { name: 'OB / FVG Support', passed: nearOb ? nearOb.dir === targetDir : fvgs.some((f) => f.dir === targetDir) },
+    { name: 'Volume / Candle', passed: volRatio >= 0.85 || patterns.some((p) => p.bias === targetDir) },
+    { name: 'R:R >= 1:2.0', passed: rrNum >= 2.0 },
+  ];
+  const criteriaPassed = criteriaBreakdown.filter((c) => c.passed).length;
+
+  // Projected 5 future ghost candles (illustrative trajectory toward target / support)
+  const futureProjection = [];
+  const biasStrength = (upChance - 50) / 50;
+  const slopeStep = biasStrength * atr * 0.45 + (e9 - (ema9[ema9.length - 4] || e9)) * 0.15;
+  let projP = price;
+  for (let k = 1; k <= 5; k++) {
+    const wave = Math.sin(k * 1.4) * atr * 0.18;
+    const o = projP;
+    const c = Math.max(sl * 0.995, Math.min(tp2 * 1.005, o + slopeStep + wave));
+    const h = Math.max(o, c) + atr * 0.28;
+    const l = Math.min(o, c) - atr * 0.28;
+    futureProjection.push({ step: k, o: fmtPrice(o), h: fmtPrice(h), l: fmtPrice(l), c: fmtPrice(c) });
+    projP = c;
+  }
+
   return {
     symbol,
     interval,
@@ -415,13 +472,19 @@ function analyzeCandlesConfluence(candles, symbol = 'BTCUSDT', interval = '15m')
     patterns,
     fvgs,
     smc,
+    criteriaBreakdown,
+    criteriaPassed,
+    criteriaTotal: criteriaBreakdown.length,
+    measuredSetup: { riskPct, reward1Pct, reward2Pct, rrRatio: rrNum },
+    backtest: { wins: btWins, total: btTotal, winRate: btWinRate },
+    futureProjection,
     series: { ema9, ema21, ema50, bbUpper: bb.upper, bbLower: bb.lower, rsi },
     tradeSetup: {
       entry: fmtPrice(price),
       stopLoss: fmtPrice(sl),
       takeProfit1: fmtPrice(tp1),
       takeProfit2: fmtPrice(tp2),
-      riskReward: '1 : 2.5',
+      riskReward: `1 : ${rrNum}`,
     },
     reasonsHi,
     reasonsEn,
